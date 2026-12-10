@@ -15,7 +15,7 @@ The app's interface is in Italian. In this guide every label is written as it ap
 2. [Reading and editing Markdown (the viewer)](#2-reading-and-editing-markdown-the-viewer)
 3. [Converting files](#3-converting-files)
 4. [Where the PDFs are saved](#4-where-the-pdfs-are-saved)
-5. [Themes](#5-themes)
+5. [Themes and templates](#5-themes-and-templates)
 6. [The conversion list](#6-the-conversion-list)
 7. [Settings](#7-settings)
 8. [Writing Markdown that converts well](#8-writing-markdown-that-converts-well)
@@ -37,7 +37,7 @@ From top to bottom:
   - **Apri e leggi** (Open and read): each `.md` file you drop opens in a new tab, ready to read or edit;
   - **Converti in PDF** (Convert to PDF): each `.md` file or folder you drop is converted straight away.
 - **Quick settings for the PDFs.**
-  - **Tema** (Theme): the look of the PDF.
+  - **Tema** (Theme): the look of the PDF. Once you have templates of your own, the buttons become a menu that lists them too.
   - **Salva** (Save): where the PDFs go.
   - A one-line summary of the current layout, for example *A4 · margini 2.5 × 2.5 cm · Libertinus Serif 11 pt*, and the link **Altre impostazioni…** (More settings…).
 - **Two lists**, switched with the buttons above them:
@@ -72,7 +72,8 @@ The toolbar of each document has:
 | **Lettura** (Reading) | Shows only the formatted document, like a web page. |
 | **Testo e anteprima** (Text and preview) | The Markdown text on the left, the formatted result on the right. The preview follows your typing after a short pause. |
 | **Solo testo** (Text only) | Only the Markdown text, for writing without distractions. |
-| **Stile** (Style, palette icon) | Changes the look of the preview: **GitHub**, **Classico** (Classic, serif), **Moderno** (Modern, blue headings) or **COLLAB** (the lab's fonts and navy and amber colours). It only changes how the file looks on screen, not the PDF. |
+| **Testo a tutta larghezza** (Full-width text, ⌥⌘L) | Spreads the text across the whole width of the window instead of a column in the middle. Press it again to go back to the column. For reading on a large screen, combine it with full screen: the green button at the top left, or ⌃⌘F. |
+| **Stile** (Style, palette icon) | Changes the look of the preview: **GitHub**, **Classico** (Classic, serif), **Moderno** (Modern, blue headings), **COLLAB** (the lab's fonts and navy and amber colours), or one of your templates (see [section 5](#your-own-templates)). It only changes how the file looks on screen, not the PDF. |
 | **Esporta PDF** (Export PDF) | Converts the document to PDF. See below. |
 
 ![The viewer with text and preview side by side](images/viewer-split.png)
@@ -121,7 +122,7 @@ If a PDF with the same name already exists, Settings → Generale → **Se il PD
 - **Sostituiscilo** (Replace it): the old PDF is overwritten. This is the default.
 - **Crea una copia numerata** (Make a numbered copy): the new one is saved as `notes 2.pdf`, `notes 3.pdf` and so on.
 
-## 5. Themes
+## 5. Themes and templates
 
 | Theme | Look |
 |---|---|
@@ -140,6 +141,27 @@ def hello():
 ````
 
 Without the language name, the code is shown in a single colour.
+
+### Your own templates
+
+You can't change the four themes directly, but you can copy one and change the copy. The copy is a **template**. It has its own name and appears in the **Tema** (Theme) and **Stile** (Style) menus, after the built-in themes.
+
+To create one, go to Settings → **Template**, click **Duplica…** (Duplicate…) next to the theme you want to start from, and give it a name. The new template straight away becomes both the theme of the PDFs and the style of the preview. In the viewer, **Stile → Crea o modifica un template…** (Style → Create or edit a template…) opens the same tab.
+
+A template is a folder with these files, which you edit in any text editor:
+
+| File | What it controls |
+|---|---|
+| `preview.css` | How the viewer shows your files. It is ordinary CSS: a full copy of the starting theme's style, so you can change anything, from colours and fonts to spacing, headings and code. |
+| `pdf.typ` | How the PDF looks, for templates based on Classico, GitHub or Moderno. These are [Typst rules](https://typst.app/docs/reference/styling/), copied from the starting theme. For example, `#show heading: set text(fill: rgb("#143d59"))` makes the headings navy. |
+| `pdf.css` | Takes the place of `pdf.typ` in templates based on COLLAB: a copy of the COLLAB style sheet, used instead of the original. |
+| `template.json` | The template's name, and its default font for the PDF (`"font"`). |
+
+In Settings → **Template**, the **Modifica** (Edit) menu next to each template opens these files. They open in Visual Studio Code if it is installed (or Zed, Sublime Text, BBEdit, CotEditor), otherwise in TextEdit. The same menu also renames, duplicates, shows in Finder or deletes the template. A deleted template goes to the Trash.
+
+Save the file and switch back to the app: the preview updates by itself. The PDF always uses the last saved version. Page size, margins, text size, page numbers and headers stay in Settings, as with the built-in themes.
+
+The templates are kept in `~/Library/Application Support/Markdown in PDF/Template/`, and **Apri la cartella dei template** (Open the templates folder) shows it in Finder. To share a template with a colleague, send them its folder. They put it in the same place on their Mac and click **Aggiorna l'elenco** (Refresh list).
 
 ## 6. The conversion list
 
@@ -230,11 +252,22 @@ Each switch turns one conversion on or off. They are all on by default. See [sec
 
 | Setting | What it does |
 |---|---|
-| **Stile** (Style), preview | The look of the preview: GitHub, Classico, Moderno or COLLAB. Same as the palette button in the toolbar. |
+| **Stile** (Style), preview | The look of the preview: GitHub, Classico, Moderno, COLLAB or one of your templates. Same as the palette button in the toolbar. |
 | **All'apertura mostra** (When opening, show) | The view a file opens in: reading, text and preview, or text only. Switching view in a window changes this too. |
 | **Dimensione del testo** (Text size), preview | Size of the text in the preview, from 12 to 24 px. |
-| **Larghezza del testo** (Text width) | How wide the text column is in the preview: narrow, medium, wide, or the whole window. |
+| **Larghezza del testo** (Text width) | How wide the text column is in the preview: narrow, medium, wide, or the whole window. The full-width button in the viewer's toolbar switches between the whole window and the last column width chosen. |
 | **Dimensione del testo** (Text size), editor | Size of the Markdown text when editing, from 10 to 24 pt. |
+
+### Template
+
+| Setting | What it does |
+|---|---|
+| **I tuoi template** (Your templates) | Your templates, each with the theme it started from and whether it is in use. **Modifica** (Edit) opens its files, or renames, duplicates, shows in Finder or deletes it. |
+| **Template inclusi** (Built-in templates) | The four built-in themes. **Duplica…** (Duplicate…) creates a template from one of them. |
+| **Apri la cartella dei template** (Open the templates folder) | Shows the folder of your templates in Finder. |
+| **Aggiorna l'elenco** (Refresh list) | Reads the folder again, for example after you copy in a template from a colleague. |
+
+See [Your own templates](#your-own-templates).
 
 ### Avanzate (Advanced)
 
@@ -344,6 +377,8 @@ All the frontmatter keys, box types and code block options are in [`collab-md2pd
 | ⌘⇧O | Choose files to convert to PDF |
 | ⌘, | Settings |
 | ⌘W | Close the window |
+| ⌥⌘L | In the viewer: text across the whole window, or back to a column |
+| ⌃⌘F | Full screen |
 | Double-click a row of the conversion list | Open the PDF |
 
 ## 12. Troubleshooting
@@ -355,6 +390,8 @@ All the frontmatter keys, box types and code block options are in [`collab-md2pd
 **"Pandoc non è riuscito a leggere il documento" (Pandoc couldn't read the document).** Usually a broken frontmatter block, for example a missing closing `---` or a `:` inside a value without quotes. Open **Dettagli dell'errore** to see the line.
 
 **"Typst non è riuscito a creare il PDF" (Typst couldn't create the PDF).** Open **Dettagli dell'errore**: it names the problem, often an image in a format Typst can't read (use PNG, JPG, GIF or SVG). To dig deeper, turn on Settings → Avanzate → **Conserva il file .typ** and convert again.
+
+**After I edited a template, the PDF fails.** Open **Dettagli dell'errore** (Error details): Typst names the line of `pdf.typ` with the problem. To start again from scratch, duplicate the original theme once more.
 
 **The font isn't the one I chose.** The font must be installed on the Mac and written exactly as Font Book shows it. The warning appears under **Avvisi**.
 

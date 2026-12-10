@@ -62,9 +62,11 @@ enum Keys {
     static let viewerMode = "viewerMode"            // preview | split | source
     static let previewFontSize = "previewFontSize"
     static let previewWidth = "previewWidth"        // px, 0 = tutta la finestra
+    static let previewColumnWidth = "previewColumnWidth"  // larghezza a cui torna il pulsante "testo in colonna"
     static let editorFontSize = "editorFontSize"
     static let previewTheme = "previewTheme"        // github | classico | moderno | collab
     static let homeList = "homeList"                // recent | jobs
+    static let settingsTab = "settingsTab"          // scheda aperta nelle Impostazioni
 }
 
 /// Identificatore comune: Home e documenti stanno nella stessa finestra, come schede.
@@ -119,6 +121,7 @@ let defaultSettings: [String: Any] = [
     Keys.viewerMode: "preview",
     Keys.previewFontSize: 16,
     Keys.previewWidth: 860,
+    Keys.previewColumnWidth: 860,
     Keys.editorFontSize: 14,
     Keys.previewTheme: "github",
     Keys.homeList: "recent",
@@ -142,6 +145,10 @@ struct Theme {
     let font: String
     let usesGitHubSyntax: Bool
     let rules: String
+    /// Il PDF lo crea md2pdf.py del lab invece di Typst.
+    var isCollab: Bool = false
+    /// Solo per i template personali basati su COLLAB: foglio di stile al posto di quello del lab.
+    var collabCSS: URL? = nil
 }
 
 let themes: [Theme] = [
@@ -175,11 +182,297 @@ let themes: [Theme] = [
     #set table(stroke: 0.6pt + rgb("#c9d3e3"), inset: 7pt, fill: (x, y) => if y == 0 { rgb("#eef1f6") })
     """),
     // Il tema COLLAB non usa Typst: passa il file al programma md2pdf.py del lab.
-    Theme(id: "collab", name: "COLLAB", font: "Manrope", usesGitHubSyntax: false, rules: ""),
+    Theme(id: "collab", name: "COLLAB", font: "Manrope", usesGitHubSyntax: false, rules: "", isCollab: true),
 ]
 
-func theme(withID id: String) -> Theme {
+func builtInTheme(_ id: String) -> Theme {
     themes.first { $0.id == id } ?? themes[0]
+}
+
+/// Tema incluso o template personale ("custom:<cartella>"). Se il template non c'è più, il tema Classico.
+func theme(withID id: String) -> Theme {
+    if let template = CustomTemplate.load(id: id) {
+        let base = builtInTheme(template.basedOn)
+        let rules = base.isCollab ? "" : ((try? String(contentsOf: template.pdfTypURL, encoding: .utf8)) ?? base.rules)
+        return Theme(id: id, name: template.name, font: template.font.isEmpty ? base.font : template.font,
+                     usesGitHubSyntax: base.usesGitHubSyntax, rules: rules,
+                     isCollab: base.isCollab, collabCSS: base.isCollab ? template.pdfCSSURL : nil)
+    }
+    return builtInTheme(id)
+}
+
+/// Come `theme(withID:).isCollab`, senza leggere i file delle regole.
+func themeIsCollab(_ id: String) -> Bool {
+    if let template = CustomTemplate.load(id: id) { return template.isCollab }
+    return builtInTheme(id).isCollab
+}
+
+// MARK: - Template personali
+
+let customTemplatePrefix = "custom:"
+
+/// Un template personale: una cartella con template.json, preview.css e pdf.typ (o pdf.css se è basato su COLLAB).
+struct CustomTemplate: Identifiable, Equatable {
+    let folder: URL
+    let name: String
+    let basedOn: String
+    let font: String
+
+    var id: String { customTemplatePrefix + folder.lastPathComponent }
+    var infoURL: URL { folder.appendingPathComponent("template.json") }
+    var previewCSSURL: URL { folder.appendingPathComponent("preview.css") }
+    var pdfTypURL: URL { folder.appendingPathComponent("pdf.typ") }
+    var pdfCSSURL: URL { folder.appendingPathComponent("pdf.css") }
+    var isCollab: Bool { builtInTheme(basedOn).isCollab }
+    var pdfStyleURL: URL { isCollab ? pdfCSSURL : pdfTypURL }
+    var baseName: String { builtInTheme(basedOn).name }
+
+    static var directory: URL {
+        Converter.collabSupportDir.appendingPathComponent("Template", isDirectory: true)
+    }
+
+    static func load(folder: URL) -> CustomTemplate? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("template.json")),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        let name = ((json["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let basedOn = (json["basedOn"] as? String) ?? "github"
+        let font = ((json["font"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return CustomTemplate(folder: folder,
+                              name: name.isEmpty ? folder.lastPathComponent : name,
+                              basedOn: themes.contains { $0.id == basedOn } ? basedOn : "github",
+                              font: font)
+    }
+
+    static func load(id: String) -> CustomTemplate? {
+        guard id.hasPrefix(customTemplatePrefix) else { return nil }
+        let folderName = String(id.dropFirst(customTemplatePrefix.count))
+        guard !folderName.isEmpty, !folderName.contains("/"), !folderName.hasPrefix(".") else { return nil }
+        return load(folder: directory.appendingPathComponent(folderName, isDirectory: true))
+    }
+
+    static func all() -> [CustomTemplate] {
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        return folders.compactMap { load(folder: $0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// Voci dei menu Tema e Stile: prima i temi inclusi, poi i template personali.
+@ViewBuilder
+func templateChoices(_ templates: [CustomTemplate]) -> some View {
+    ForEach(themes, id: \.id) { item in
+        Text(item.name).tag(item.id)
+    }
+    if !templates.isEmpty {
+        Divider()
+        ForEach(templates) { template in
+            Text(template.name).tag(template.id)
+        }
+    }
+}
+
+/// I template personali e le azioni per crearli, modificarli ed eliminarli.
+@MainActor
+final class TemplateStore: ObservableObject {
+    static let shared = TemplateStore()
+
+    @Published private(set) var templates: [CustomTemplate] = []
+    /// Cambia quando cambia un file dei template, così le anteprime si ridisegnano.
+    @Published private(set) var revision = 0
+    private var signature = ""
+
+    private init() {
+        reload()
+    }
+
+    func reload() {
+        let list = CustomTemplate.all()
+        if list != templates { templates = list }
+        let newSignature = Self.signature(of: list)
+        if newSignature != signature {
+            signature = newSignature
+            revision += 1
+        }
+    }
+
+    private static func signature(of list: [CustomTemplate]) -> String {
+        let fm = FileManager.default
+        return list.map { template -> String in
+            let stamps = [template.infoURL, template.previewCSSURL, template.pdfStyleURL].map { url -> String in
+                let date = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+                return String(date?.timeIntervalSince1970 ?? 0)
+            }
+            return template.id + "=" + stamps.joined(separator: ",")
+        }.joined(separator: "|")
+    }
+
+    // MARK: Azioni
+
+    /// Crea un template copiando un tema incluso o un altro template, e lo sceglie per anteprima e PDF.
+    func duplicate(_ sourceID: String) {
+        let sourceName = theme(withID: sourceID).name
+        guard let name = Self.askName(title: "Nuovo template",
+                                      message: "Parte come copia di «\(sourceName)»: poi puoi cambiarne colori, caratteri e stili.",
+                                      value: "\(sourceName) (copia)") else { return }
+        do {
+            let created = try create(name: name, from: sourceID)
+            reload()
+            UserDefaults.standard.set(created.id, forKey: Keys.previewTheme)
+            UserDefaults.standard.set(created.id, forKey: Keys.theme)
+        } catch {
+            Self.showError("Impossibile creare il template.", detail: error.localizedDescription)
+        }
+    }
+
+    func rename(_ template: CustomTemplate) {
+        guard let name = Self.askName(title: "Rinomina il template", message: "", value: template.name) else { return }
+        do {
+            try Self.writeInfo(name: name, basedOn: template.basedOn, font: template.font, in: template.folder)
+            reload()
+        } catch {
+            Self.showError("Impossibile rinominare il template.", detail: error.localizedDescription)
+        }
+    }
+
+    func delete(_ template: CustomTemplate) {
+        let alert = NSAlert()
+        alert.messageText = "Eliminare il template «\(template.name)»?"
+        alert.informativeText = "La sua cartella va nel Cestino: se cambi idea la recuperi da lì."
+        alert.addButton(withTitle: "Elimina")
+        alert.addButton(withTitle: "Annulla")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try FileManager.default.trashItem(at: template.folder, resultingItemURL: nil)
+        } catch {
+            Self.showError("Impossibile eliminare il template.", detail: error.localizedDescription)
+            return
+        }
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: Keys.theme) == template.id { defaults.set("classico", forKey: Keys.theme) }
+        if defaults.string(forKey: Keys.previewTheme) == template.id { defaults.set("github", forKey: Keys.previewTheme) }
+        reload()
+    }
+
+    /// Apre un file del template in un editor per programmatori, se ce n'è uno, altrimenti in TextEdit.
+    func edit(_ url: URL) {
+        let ws = NSWorkspace.shared
+        let editors = ["com.microsoft.VSCode", "dev.zed.Zed", "com.sublimetext.4",
+                       "com.barebones.bbedit", "com.coteditor.CotEditor"]
+        let app = editors.lazy.compactMap { ws.urlForApplication(withBundleIdentifier: $0) }.first
+            ?? URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+        ws.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+    }
+
+    func reveal(_ template: CustomTemplate) {
+        NSWorkspace.shared.activateFileViewerSelecting([template.previewCSSURL, template.pdfStyleURL])
+    }
+
+    func openFolder() {
+        try? FileManager.default.createDirectory(at: CustomTemplate.directory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(CustomTemplate.directory)
+    }
+
+    // MARK: Creazione dei file
+
+    private func create(name: String, from sourceID: String) throws -> CustomTemplate {
+        let fm = FileManager.default
+        try fm.createDirectory(at: CustomTemplate.directory, withIntermediateDirectories: true)
+        let folder = Self.newFolder(for: name)
+        if let source = CustomTemplate.load(id: sourceID) {
+            try fm.copyItem(at: source.folder, to: folder)
+            try Self.writeInfo(name: name, basedOn: source.basedOn, font: source.font, in: folder)
+        } else {
+            let base = builtInTheme(sourceID)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Self.writeInfo(name: name, basedOn: base.id, font: base.font, in: folder)
+            let preview = Self.previewHeader + PreviewRenderer.previewCSS + "\n" + PreviewRenderer.themeCSS(base.id) + "\n"
+            try preview.write(to: folder.appendingPathComponent("preview.css"), atomically: true, encoding: .utf8)
+            if base.isCollab {
+                let lab = Bundle.main.resourceURL?.appendingPathComponent("collab-md2pdf/collab/style.css")
+                let css = lab.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+                try (Self.collabHeader + css).write(to: folder.appendingPathComponent("pdf.css"), atomically: true, encoding: .utf8)
+            } else {
+                try (Self.typstHeader + base.rules + "\n").write(to: folder.appendingPathComponent("pdf.typ"), atomically: true, encoding: .utf8)
+            }
+        }
+        guard let created = CustomTemplate.load(folder: folder) else { throw CocoaError(.fileReadCorruptFile) }
+        return created
+    }
+
+    private static func newFolder(for name: String) -> URL {
+        let cleaned: [Character] = name.map { ch in "/:\\".contains(ch) ? Character("-") : ch }
+        var base = String(cleaned).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".")))
+        if base.isEmpty { base = "Template" }
+        var folder = CustomTemplate.directory.appendingPathComponent(base, isDirectory: true)
+        var number = 2
+        while FileManager.default.fileExists(atPath: folder.path) {
+            folder = CustomTemplate.directory.appendingPathComponent("\(base) \(number)", isDirectory: true)
+            number += 1
+        }
+        return folder
+    }
+
+    private static func writeInfo(name: String, basedOn: String, font: String, in folder: URL) throws {
+        let info: [String: String] = ["name": name, "basedOn": basedOn, "font": font]
+        let data = try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: folder.appendingPathComponent("template.json"))
+    }
+
+    private static func askName(title: String, message: String, value: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = value
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Annulla")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
+    private static func showError(_ message: String, detail: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.informativeText = detail
+        alert.runModal()
+    }
+
+    private static let previewHeader = """
+    /* Template personale: stile dell'anteprima nel visualizzatore (CSS).
+       Salva il file e torna nell'app: l'anteprima si aggiorna da sola.
+       Il documento sta dentro <article class="markdown-body">.
+       Le regole dentro @media (prefers-color-scheme: dark) valgono quando il Mac usa l'aspetto scuro,
+       quelle dentro @media (prefers-color-scheme: light) solo con l'aspetto chiaro.
+       Caratteri del COLLAB sempre disponibili: "Manrope", "Outfit", "JetBrains Mono". */
+
+
+    """
+
+    private static let typstHeader = """
+    // Template personale: stile del PDF, con regole Typst applicate a tutto il documento.
+    // Sono quelle del tema da cui sei partito: cambiale come vuoi. Esempi:
+    //   #show heading: set text(fill: rgb("#143d59"))
+    //   #show link: set text(fill: rgb("#0969da"))
+    // Guida alle regole: https://typst.app/docs/reference/styling/
+    // Formato, margini, dimensione del testo e numeri di pagina restano nelle Impostazioni;
+    // il carattere predefinito del template si cambia in template.json ("font").
+
+
+    """
+
+    private static let collabHeader = """
+    /* Template personale basato su COLLAB: stile del PDF.
+       È una copia del foglio di stile del tema COLLAB (md2pdf.py): il PDF usa questo al posto dell'originale.
+       Cambia colori, caratteri, copertina e box come vuoi. */
+
+
+    """
 }
 
 /// Colori della sintassi in stile GitHub (formato tmTheme, letto da Typst)
@@ -782,7 +1075,10 @@ enum Converter {
         } catch {
             return .failure(ConversionError(message: "Impossibile scrivere i file temporanei.", log: ""))
         }
-        let args = [paths.script, tmpFile.path, "-o", output.path, "--lang", o.language == "en" ? "en" : "it"]
+        var args = [paths.script, tmpFile.path, "-o", output.path, "--lang", o.language == "en" ? "en" : "it"]
+        if let css = theme(withID: o.theme).collabCSS, FileManager.default.fileExists(atPath: css.path) {
+            args += ["--css", css.path]
+        }
         let (code, out) = run(paths.python, args, in: tmp)
         if code != 0 {
             return .failure(ConversionError(message: "Il tema COLLAB non è riuscito a creare il PDF.", log: trimmed(out)))
@@ -810,7 +1106,7 @@ enum Converter {
             return .failure(ConversionError(message: "Impossibile leggere il file (deve essere un testo UTF-8).", log: ""))
         }
 
-        if o.theme == "collab" {
+        if themeIsCollab(o.theme) {
             return convertCollab(text: text, input: input, output: output, options: o, tmp: tmp)
         }
 
@@ -1188,8 +1484,9 @@ struct ContentView: View {
     @AppStorage(Keys.toc) private var toc = false
     @AppStorage(Keys.numberSections) private var numberSections = false
     @AppStorage(Keys.homeList) private var homeList = "recent"
+    @ObservedObject private var templateStore = TemplateStore.shared
 
-    private var isCollab: Bool { themeID == "collab" }
+    private var isCollab: Bool { themeIsCollab(themeID) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1402,14 +1699,21 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     Text("Tema").frame(width: 64, alignment: .leading)
-                    Picker("", selection: $themeID) {
-                        ForEach(themes, id: \.id) { item in
-                            Text(item.name).tag(item.id)
+                    if templateStore.templates.isEmpty {
+                        Picker("", selection: $themeID) {
+                            templateChoices([])
                         }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 400)
+                    } else {
+                        // Con i template personali le voci sono troppe per i pulsanti affiancati.
+                        Picker("", selection: $themeID) {
+                            templateChoices(templateStore.templates)
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
                     }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 400)
                     Spacer()
                 }
                 HStack(spacing: 10) {
@@ -1746,7 +2050,7 @@ enum PreviewRenderer {
     static func page(body: String, fontSize: Int, maxWidth: Int, theme: String) -> String {
         let width = maxWidth > 0 ? "\(maxWidth)px" : "none"
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>:root { --font-size: \(fontSize)px; --max-width: \(width); }\n"
-            + previewCSS + "\n" + themeCSS(theme)
+            + fontFaces + "\n" + css(for: theme)
             + "</style></head><body><article class=\"markdown-body\">"
             + body
             + "</article></body></html>"
@@ -1756,6 +2060,27 @@ enum PreviewRenderer {
     static func collabFont(_ file: String) -> String {
         guard let resources = Bundle.main.resourceURL else { return "" }
         return resources.appendingPathComponent("collab-md2pdf/collab/fonts/" + file).absoluteString
+    }
+
+    /// Caratteri del COLLAB inclusi nell'app: si possono usare in ogni stile, anche nei template personali.
+    static var fontFaces: String {
+        """
+        @font-face { font-family: "Manrope"; font-weight: 200 800; src: url("\(collabFont("manrope-latin.woff2"))") format("woff2"); }
+        @font-face { font-family: "Manrope"; font-weight: 200 800; src: url("\(collabFont("manrope-latin-ext.woff2"))") format("woff2"); unicode-range: U+0100-024F, U+1E00-1EFF; }
+        @font-face { font-family: "Outfit"; font-weight: 100 900; src: url("\(collabFont("outfit-latin.woff2"))") format("woff2"); }
+        @font-face { font-family: "Outfit"; font-weight: 100 900; src: url("\(collabFont("outfit-latin-ext.woff2"))") format("woff2"); unicode-range: U+0100-024F, U+1E00-1EFF; }
+        @font-face { font-family: "JetBrains Mono"; font-weight: 100 800; src: url("\(collabFont("jetbrains-mono-latin.woff2"))") format("woff2"); }
+        """
+    }
+
+    /// CSS completo dell'anteprima: quello di un tema incluso, o il preview.css di un template personale.
+    static func css(for theme: String) -> String {
+        if let template = CustomTemplate.load(id: theme),
+           let text = try? String(contentsOf: template.previewCSSURL, encoding: .utf8) {
+            return text
+        }
+        let id = themes.contains { $0.id == theme } ? theme : "github"
+        return previewCSS + "\n" + themeCSS(id)
     }
 
     /// Modelli di visualizzazione dell'anteprima (in aggiunta allo stile di base, simile a GitHub).
@@ -1794,11 +2119,6 @@ enum PreviewRenderer {
             """
         case "collab":
             return """
-            @font-face { font-family: "Manrope"; font-weight: 200 800; src: url("\(collabFont("manrope-latin.woff2"))") format("woff2"); }
-            @font-face { font-family: "Manrope"; font-weight: 200 800; src: url("\(collabFont("manrope-latin-ext.woff2"))") format("woff2"); unicode-range: U+0100-024F, U+1E00-1EFF; }
-            @font-face { font-family: "Outfit"; font-weight: 100 900; src: url("\(collabFont("outfit-latin.woff2"))") format("woff2"); }
-            @font-face { font-family: "Outfit"; font-weight: 100 900; src: url("\(collabFont("outfit-latin-ext.woff2"))") format("woff2"); unicode-range: U+0100-024F, U+1E00-1EFF; }
-            @font-face { font-family: "JetBrains Mono"; font-weight: 100 800; src: url("\(collabFont("jetbrains-mono-latin.woff2"))") format("woff2"); }
             body { font-family: "Manrope", -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
             h1, h2, h3, h4, h5, h6, th { font-family: "Outfit", -apple-system, sans-serif; letter-spacing: -0.015em; }
             h1 { font-size: 2.3em; border-bottom: none; }
@@ -1943,8 +2263,9 @@ final class PreviewCoordinator: NSObject, WKNavigationDelegate {
     private let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("markdown-in-pdf-preview-" + UUID().uuidString, isDirectory: true)
 
-    func update(text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String) {
-        let key = "\(fileURL?.path ?? "")|\(fontSize)|\(maxWidth)|\(theme)|\(text)"
+    /// `revision` cambia quando si modifica un template: l'anteprima si ricrea.
+    func update(text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String, revision: Int) {
+        let key = "\(fileURL?.path ?? "")|\(fontSize)|\(maxWidth)|\(theme)|\(revision)|\(text)"
         if key == lastKey { return }
         let first = lastKey == nil
         lastKey = key
@@ -2012,6 +2333,7 @@ struct MarkdownPreview: NSViewRepresentable {
     let fontSize: Int
     let maxWidth: Int
     let theme: String
+    let revision: Int
 
     func makeCoordinator() -> PreviewCoordinator {
         PreviewCoordinator()
@@ -2021,12 +2343,14 @@ struct MarkdownPreview: NSViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
-        context.coordinator.update(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+        context.coordinator.update(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth,
+                                   theme: theme, revision: revision)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        context.coordinator.update(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+        context.coordinator.update(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth,
+                                   theme: theme, revision: revision)
     }
 }
 
@@ -2039,10 +2363,13 @@ struct MarkdownDocumentView: View {
     @AppStorage(Keys.viewerMode) private var mode = "preview"
     @AppStorage(Keys.previewFontSize) private var previewFontSize = 16
     @AppStorage(Keys.previewWidth) private var previewWidth = 860
+    @AppStorage(Keys.previewColumnWidth) private var columnWidth = 860
     @AppStorage(Keys.editorFontSize) private var editorFontSize = 14
     @AppStorage(Keys.previewTheme) private var previewTheme = "github"
+    @ObservedObject private var templateStore = TemplateStore.shared
 
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     /// Un documento nuovo, mai salvato, si apre sempre con il testo visibile.
     private var shownMode: String {
@@ -2072,14 +2399,28 @@ struct MarkdownDocumentView: View {
                     .help("Lettura · Testo e anteprima affiancati · Solo testo")
                 }
                 ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        toggleFullWidth()
+                    } label: {
+                        Label(previewWidth == 0 ? "Testo in colonna" : "Testo a tutta larghezza",
+                              systemImage: previewWidth == 0 ? "arrow.right.and.line.vertical.and.arrow.left"
+                                                             : "arrow.left.and.right")
+                    }
+                    .keyboardShortcut("l", modifiers: [.command, .option])
+                    .help(previewWidth == 0 ? "Riporta il testo in una colonna (⌥⌘L)" : "Allarga il testo a tutta la finestra (⌥⌘L)")
+                    .disabled(shownMode == "source")
+                }
+                ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Picker("Stile dell'anteprima", selection: $previewTheme) {
-                            Text("GitHub").tag("github")
-                            Text("Classico").tag("classico")
-                            Text("Moderno").tag("moderno")
-                            Text("COLLAB").tag("collab")
+                            templateChoices(templateStore.templates)
                         }
                         .pickerStyle(.inline)
+                        Divider()
+                        Button("Crea o modifica un template…") {
+                            UserDefaults.standard.set("templates", forKey: Keys.settingsTab)
+                            openSettings()
+                        }
                     } label: {
                         Label("Stile", systemImage: "paintpalette")
                     }
@@ -2125,7 +2466,17 @@ struct MarkdownDocumentView: View {
 
     private var preview: some View {
         MarkdownPreview(text: document.text, fileURL: fileURL, fontSize: previewFontSize,
-                        maxWidth: previewWidth, theme: previewTheme)
+                        maxWidth: previewWidth, theme: previewTheme, revision: templateStore.revision)
+    }
+
+    /// Passa dal testo in colonna al testo largo quanto la finestra, e viceversa.
+    private func toggleFullWidth() {
+        if previewWidth == 0 {
+            previewWidth = columnWidth > 0 ? columnWidth : 860
+        } else {
+            columnWidth = previewWidth
+            previewWidth = 0
+        }
     }
 
     private func goHome() {
@@ -2147,22 +2498,34 @@ struct MarkdownDocumentView: View {
 // MARK: - Impostazioni
 
 struct SettingsView: View {
+    @AppStorage(Keys.settingsTab) private var tab = "general"
+
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             GeneralSettingsView()
                 .tabItem { Label("Generale", systemImage: "gearshape") }
+                .tag("general")
             DocumentSettingsView()
                 .tabItem { Label("Documento", systemImage: "doc.richtext") }
+                .tag("document")
             StructureSettingsView()
                 .tabItem { Label("Struttura", systemImage: "list.bullet.indent") }
+                .tag("structure")
             ObsidianSettingsView()
                 .tabItem { Label("Obsidian", systemImage: "link") }
+                .tag("obsidian")
             ViewerSettingsView()
                 .tabItem { Label("Visualizzatore", systemImage: "eye") }
+                .tag("viewer")
+            TemplatesSettingsView()
+                .tabItem { Label("Template", systemImage: "paintbrush") }
+                .tag("templates")
             AdvancedSettingsView()
                 .tabItem { Label("Avanzate", systemImage: "wrench.and.screwdriver") }
+                .tag("advanced")
             AboutSettingsView()
                 .tabItem { Label("Informazioni", systemImage: "info.circle") }
+                .tag("about")
         }
         .frame(width: 640, height: 560)
     }
@@ -2174,6 +2537,7 @@ struct ViewerSettingsView: View {
     @AppStorage(Keys.previewWidth) private var previewWidth = 860
     @AppStorage(Keys.editorFontSize) private var editorFontSize = 14
     @AppStorage(Keys.previewTheme) private var previewTheme = "github"
+    @ObservedObject private var templateStore = TemplateStore.shared
 
     var body: some View {
         Form {
@@ -2192,10 +2556,7 @@ struct ViewerSettingsView: View {
             }
             Section("Anteprima") {
                 Picker("Stile", selection: $previewTheme) {
-                    Text("GitHub").tag("github")
-                    Text("Classico").tag("classico")
-                    Text("Moderno").tag("moderno")
-                    Text("COLLAB").tag("collab")
+                    templateChoices(templateStore.templates)
                 }
                 Stepper("Dimensione del testo: \(previewFontSize) px", value: $previewFontSize, in: 12...24)
                 Picker("Larghezza del testo", selection: $previewWidth) {
@@ -2210,6 +2571,83 @@ struct ViewerSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+struct TemplatesSettingsView: View {
+    @ObservedObject private var store = TemplateStore.shared
+    @AppStorage(Keys.theme) private var themeID = "classico"
+    @AppStorage(Keys.previewTheme) private var previewTheme = "github"
+
+    var body: some View {
+        Form {
+            Section {
+                if store.templates.isEmpty {
+                    Text("Non hai ancora template tuoi: duplica uno di quelli inclusi, qui sotto.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(store.templates) { template in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(template.name)
+                            Text(detail(for: template))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Menu("Modifica") {
+                            Button("Stile dell'anteprima (preview.css)") { store.edit(template.previewCSSURL) }
+                            Button("Stile del PDF (\(template.pdfStyleURL.lastPathComponent))") { store.edit(template.pdfStyleURL) }
+                            Button("Nome e carattere (template.json)") { store.edit(template.infoURL) }
+                            Divider()
+                            Button("Mostra nel Finder") { store.reveal(template) }
+                            Button("Rinomina…") { store.rename(template) }
+                            Button("Duplica…") { store.duplicate(template.id) }
+                            Divider()
+                            Button("Elimina…", role: .destructive) { store.delete(template) }
+                        }
+                        .fixedSize()
+                    }
+                }
+            } header: {
+                Text("I tuoi template")
+            } footer: {
+                Text("Ogni template ha uno stile per l'anteprima e uno per il PDF. Modifica i file nel tuo editor e salva: tornando nell'app l'anteprima si aggiorna, e il PDF usa sempre l'ultima versione salvata.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                ForEach(themes, id: \.id) { item in
+                    HStack {
+                        Text(item.name)
+                        Spacer()
+                        Button("Duplica…") { store.duplicate(item.id) }
+                    }
+                }
+            } header: {
+                Text("Template inclusi")
+            } footer: {
+                Text("Quelli inclusi non si modificano: duplicane uno e cambia la copia. La copia diventa subito il tema dei PDF e lo stile dell'anteprima.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                HStack {
+                    Button("Apri la cartella dei template") { store.openFolder() }
+                    Spacer()
+                    Button("Aggiorna l'elenco") { store.reload() }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { store.reload() }
+    }
+
+    private func detail(for template: CustomTemplate) -> String {
+        var parts = ["basato su \(template.baseName)"]
+        if themeID == template.id { parts.append("tema dei PDF") }
+        if previewTheme == template.id { parts.append("stile dell'anteprima") }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -2318,27 +2756,29 @@ struct DocumentSettingsView: View {
     @AppStorage(Keys.lineSpacing) private var lineSpacing = "theme"
     @AppStorage(Keys.justify) private var justify = true
     @AppStorage(Keys.hyphenate) private var hyphenate = true
+    @ObservedObject private var templateStore = TemplateStore.shared
 
-    private var isCollab: Bool { themeID == "collab" }
+    private var isCollab: Bool { themeIsCollab(themeID) }
 
     var body: some View {
         Form {
             Section {
                 Picker("Tema", selection: $themeID) {
-                    ForEach(themes, id: \.id) { item in
-                        Text(item.name).tag(item.id)
-                    }
+                    templateChoices(templateStore.templates)
                 }
                 Picker("Lingua del documento", selection: $language) {
                     Text("Italiano").tag("it")
                     Text("English").tag("en")
                 }
             } footer: {
-                if isCollab {
-                    Text("Il tema COLLAB ha impaginazione e caratteri propri: le opzioni qui sotto non si applicano.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    if isCollab {
+                        Text("Il tema COLLAB ha impaginazione e caratteri propri: le opzioni qui sotto non si applicano.")
+                    }
+                    Text("Per un tema tuo, o per cambiare colori e stili di uno esistente: scheda Template.")
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             Section("Pagina") {
                 Picker("Formato", selection: $paper) {
@@ -2393,7 +2833,7 @@ struct StructureSettingsView: View {
     @AppStorage(Keys.headerLeft) private var headerLeft = ""
     @AppStorage(Keys.headerRight) private var headerRight = ""
 
-    private var isCollab: Bool { themeID == "collab" }
+    private var isCollab: Bool { themeIsCollab(themeID) }
 
     var body: some View {
         Form {
@@ -2541,6 +2981,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    // Tornando nell'app dopo aver modificato un template in un editor, l'anteprima si aggiorna.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { @MainActor in TemplateStore.shared.reload() }
     }
 }
 

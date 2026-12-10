@@ -442,7 +442,7 @@ def cover(meta, tree, L):
             f'{sub}{toc}</div>{block}</section>')
 
 
-def build_html(path, lang_arg=None):
+def build_html(path, lang_arg=None, css_path=None):
     with open(path, encoding='utf-8-sig') as f:
         text = f.read().replace('\r\n', '\n')
     meta, text = parse_front(text)
@@ -465,7 +465,7 @@ def build_html(path, lang_arg=None):
     if notes:
         body += ('<section class="footnote"><hr><ol>' + ''.join(
             f'<li id="fn{n}">{inline_md(t)}</li>' for n, t in notes) + '</ol></section>')
-    with open(os.path.join(ASSETS, 'style.css'), encoding='utf-8') as f:
+    with open(css_path or os.path.join(ASSETS, 'style.css'), encoding='utf-8') as f:
         css = f.read()
     with open(os.path.join(ASSETS, 'fonts.css'), encoding='utf-8') as f:
         fonts_url = pathlib.Path(ASSETS, 'fonts').resolve().as_uri() + '/'
@@ -517,9 +517,12 @@ def main():
     ap.add_argument('-o', '--output', help='nome del PDF (solo con un file in ingresso)')
     ap.add_argument('--html', action='store_true', help="salva anche l'HTML accanto al PDF")
     ap.add_argument('--lang', choices=['it', 'en'], help='lingua delle etichette (default: it, o lang: nel frontmatter)')
+    ap.add_argument('--css', help='foglio di stile da usare al posto di collab/style.css')
     a = ap.parse_args()
     if a.output and len(a.files) > 1:
         sys.exit('-o si può usare solo con un file')
+    if a.css and not os.path.isfile(a.css):
+        sys.exit(f'Foglio di stile non trovato: {a.css}')
     jobs, temps = [], []
     for f in a.files:
         if not os.path.isfile(f):
@@ -527,7 +530,7 @@ def main():
         pdf = a.output or os.path.splitext(f)[0] + '.pdf'
         h = os.path.splitext(pdf)[0] + ('.html' if a.html else '.tmp.html')
         with open(h, 'w', encoding='utf-8') as out:
-            out.write(build_html(f, a.lang))
+            out.write(build_html(f, a.lang, a.css))
         jobs.append((h, pdf))
         if not a.html:
             temps.append(h)

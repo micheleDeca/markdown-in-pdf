@@ -3,7 +3,8 @@
 A macOS app to read, edit and convert Markdown files, including Obsidian notes:
 
 - a **viewer**: open `.md` files in tabs and read them already formatted, or edit them with a live preview beside the text, in four styles (GitHub, Classic, Modern, COLLAB);
-- a **PDF converter** with four themes: Classic, GitHub, Modern and COLLAB (the house style of the COLLAB lab, University of Bari).
+- a **PDF converter** with four themes: Classic, GitHub, Modern and COLLAB (the house style of the COLLAB lab, University of Bari);
+- **templates of your own**: copy a theme and change its CSS (preview) and Typst rules (PDF) in any text editor.
 
 ![The viewer with text and preview side by side](docs/images/viewer-split.png)
 
@@ -51,6 +52,7 @@ The full [user guide](docs/user-guide.md) explains every option. In short:
 - **Viewer.** The same Obsidian clean-up, then Pandoc converts the text to HTML, shown in a web view with a GitHub-like style that follows the system's light or dark mode.
 - **Classic, GitHub and Modern themes.** The app first rewrites Obsidian syntax as standard Markdown: embedded images `![[image.png]]`, internal links `[[Note|alias]]`, callouts `> [!note]`, highlights `==text==` and comments `%% … %%`. Pandoc then converts the result to Typst, and Typst renders the PDF.
 - **COLLAB theme.** The file is passed to `collab-md2pdf/md2pdf.py`, which builds an HTML page with the lab's stylesheet and prints it to PDF with Chromium.
+- **Templates.** Each template is a folder in `~/Library/Application Support/Markdown in PDF/Template/` with `preview.css` (the viewer's CSS), `pdf.typ` (Typst rules used in place of the theme's), or `pdf.css` for templates based on COLLAB (passed to `md2pdf.py --css`), and `template.json` (name, starting theme, font). See the [user guide](docs/user-guide.md#your-own-templates).
 
 | File | What it is |
 |---|---|

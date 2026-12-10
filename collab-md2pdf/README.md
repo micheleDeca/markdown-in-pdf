@@ -31,6 +31,7 @@ python md2pdf.py document.md                # writes document.pdf next to the fi
 python md2pdf.py document.md -o final.pdf   # with another name
 python md2pdf.py chapter1.md chapter2.md    # several files at once
 python md2pdf.py document.md --html         # also saves the HTML, to check it
+python md2pdf.py document.md --css my.css   # uses my.css instead of collab/style.css
 ```
 
 On Windows you can also drag one or more `.md` files onto `crea_pdf.bat`.
