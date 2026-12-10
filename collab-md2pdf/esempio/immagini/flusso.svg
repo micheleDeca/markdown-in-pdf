@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 150" width="640" height="150" font-family="Manrope, sans-serif">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5a8fb5"/></marker></defs>
+  <rect x="10" y="35" width="170" height="80" rx="20" fill="#e8f0f6"/>
+  <rect x="34" y="31" width="40" height="6" rx="3" fill="#143d59"/>
+  <text x="95" y="72" text-anchor="middle" font-family="Outfit, sans-serif" font-weight="600" font-size="17" fill="#143d59">documento.md</text>
+  <text x="95" y="94" text-anchor="middle" font-size="12" fill="#55636d">testo in Markdown</text>
+  <line x1="186" y1="75" x2="232" y2="75" stroke="#5a8fb5" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="238" y="35" width="170" height="80" rx="40" fill="#143d59"/>
+  <text x="323" y="72" text-anchor="middle" font-family="JetBrains Mono, monospace" font-weight="600" font-size="15" fill="#fff">md2pdf.py</text>
+  <text x="323" y="94" text-anchor="middle" font-size="12" fill="#a7c0d3">stile COLLAB</text>
+  <line x1="414" y1="75" x2="460" y2="75" stroke="#5a8fb5" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="466" y="35" width="164" height="80" rx="20" fill="#f4b41c"/>
+  <text x="548" y="72" text-anchor="middle" font-family="Outfit, sans-serif" font-weight="600" font-size="17" fill="#0a2537">documento.pdf</text>
+  <text x="548" y="94" text-anchor="middle" font-size="12" fill="#0a2537">A4, pronto da stampare</text>
+</svg>

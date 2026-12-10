@@ -1,0 +1,313 @@
+/* COLLAB document stylesheet — A4 print. Tokens from the COLLAB Design System. */
+:root {
+  --navy: #143d59; --amber: #f4b41c;
+  --navy-050: #f4f8fb; --navy-100: #e8f0f6; --navy-200: #cbdce8; --navy-300: #9cbbd1;
+  --navy-400: #5a8fb5; --navy-500: #2a6a9b; --navy-600: #1d5077; --navy-800: #0f3149; --navy-900: #0a2537;
+  --amber-100: #fef7e4; --amber-200: #fdeec4; --amber-300: #fcdd8e; --amber-700: #a8740a;
+  --ink: #0e1a24; --n700: #3d4c57; --n600: #55636d; --n500: #6b7a85; --n400: #98a5ae;
+  --n300: #c6cfd5; --n200: #e2e8ec; --n100: #f1f4f6;
+  --teal: #0f7d82; --coral: #d9552b; --plum: #7e3a73; --danger: #b3261e; --success: #1f7a5a;
+  --on-navy-muted: #a7c0d3;
+  --font-display: 'Outfit', sans-serif;
+  --font-body: 'Manrope', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --frame: 17mm;
+}
+
+@page {
+  size: A4;
+  margin: 18mm var(--frame) 20mm var(--frame);
+  @bottom-left {
+    content: "";
+    width: 120mm;
+    height: 10mm;
+    margin-top: 6mm;
+    background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="454" height="10"><rect x="0" y="0" width="315" height="10" rx="5" fill="%23143d59"/><rect x="327" y="0" width="127" height="10" rx="5" fill="%23f4b41c"/></svg>') no-repeat left 1.6mm / 120mm 2.65mm;
+  }
+  @bottom-right {
+    content: counter(page);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 8.5pt;
+    color: #55636d;
+    vertical-align: top;
+    padding-top: 6.6mm;
+    width: 20mm;
+    text-align: right;
+  }
+}
+@page cover {
+  margin: 0;
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  margin: 0; background: #fff; color: var(--n700);
+  font-family: var(--font-body); font-size: 10.5pt; line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ cover */
+.cover {
+  page: cover;
+  width: 210mm; height: 297mm; position: relative; overflow: hidden;
+  break-after: page; display: flex; flex-direction: column;
+}
+.cover-top { padding: 30mm 22mm 0 22mm; flex: 1; }
+.cover .ov { color: var(--n600); }
+.cover h1 {
+  font-family: var(--font-display); font-weight: 600; color: var(--navy);
+  font-size: 40pt; line-height: 1.04; letter-spacing: -0.028em; margin: 7mm 0 4mm 0;
+  max-width: 160mm;
+}
+.cover .subtitle { font-size: 14pt; color: var(--n700); margin: 0 0 14mm 0; max-width: 150mm; line-height: 1.4; }
+.cover .contents-ov { margin-bottom: 3mm; }
+.contents { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 10mm; }
+.contents li {
+  break-inside: avoid; font-size: 10pt; color: var(--ink); padding: 1.3mm 0;
+  border-bottom: 1px solid var(--n200); display: flex; gap: 3mm;
+}
+.contents .num { font-family: var(--font-mono); color: var(--navy); font-weight: 600; min-width: 9mm; }
+.cover-block {
+  height: 82mm; background: var(--navy); color: #fff;
+  border-radius: 48px 48px 0 0; padding: 14mm 22mm 0 22mm; position: relative;
+}
+.cb-lab { font-family: var(--font-display); font-weight: 600; font-size: 15pt; letter-spacing: -0.01em; }
+.cb-sub { color: var(--on-navy-muted); font-size: 10pt; margin-top: 1.2mm; }
+.cb-meta { margin-top: 9mm; font-size: 10pt; color: #fff; display: flex; gap: 2.5mm; }
+.cb-meta .dot { color: var(--amber); }
+.rail { display: flex; gap: 12px; align-items: center; }
+.rail .bar, .rail .cap { display: block; height: 10px; border-radius: 999px; }
+.rail .bar { flex: 72; background: var(--navy); }
+.rail .cap { flex: 28; background: var(--amber); }
+.rail.rev { position: absolute; left: 22mm; right: 22mm; bottom: 16mm; }
+.rail.rev .bar { background: #fff; }
+
+/* ------------------------------------------------------------------ type */
+.ov {
+  font-family: var(--font-display); font-weight: 700; font-size: 7.6pt;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--n600);
+}
+main h2 {
+  font-family: var(--font-display); font-weight: 600; color: var(--navy);
+  font-size: 19pt; line-height: 1.15; letter-spacing: -0.018em;
+  margin: 9mm 0 4mm 0; break-after: avoid; display: flex; align-items: baseline; gap: 3.5mm;
+}
+main h2:first-child { margin-top: 0; }
+.secnum {
+  font-family: var(--font-mono); font-weight: 600; font-size: 11pt; letter-spacing: 0;
+  background: var(--amber); color: var(--navy-900); padding: 0.6mm 2.6mm; border-radius: 999px;
+  position: relative; top: -1.2mm;
+}
+main h3 {
+  font-family: var(--font-display); font-weight: 600; color: var(--navy);
+  font-size: 12.5pt; letter-spacing: -0.01em; margin: 6mm 0 2mm 0; break-after: avoid;
+}
+p { margin: 0 0 2.6mm 0; }
+h2 + p, h3 + p { margin-top: 0; }
+strong { color: var(--ink); font-weight: 700; }
+em { font-style: italic; }
+ul, ol { margin: 0 0 3mm 0; padding-left: 6mm; }
+li { margin: 0.6mm 0; }
+li > p { margin: 0; }
+ul li::marker { color: var(--navy-400); }
+ol li::marker { color: var(--navy); font-weight: 700; font-family: var(--font-display); }
+a { color: var(--navy-600); text-decoration-color: var(--navy-300); }
+code {
+  font-family: var(--font-mono); font-size: 0.86em; color: var(--navy-900);
+  background: var(--navy-100); padding: 0.15em 0.35em; border-radius: 4px;
+}
+
+/* ------------------------------------------------------------------ tables */
+.table-wrap { margin: 2mm 0 4mm 0; border-radius: 14px; overflow: hidden; break-inside: avoid; }
+table { width: 100%; border-collapse: collapse; font-size: 9.4pt; line-height: 1.4; }
+thead th {
+  background: var(--navy-100); color: var(--navy); text-align: left;
+  font-family: var(--font-display); font-weight: 600; font-size: 9.4pt; padding: 2.2mm 3mm;
+}
+tbody td { padding: 2mm 3mm; border-bottom: 1px solid var(--n200); vertical-align: top; }
+tbody tr:last-child td { border-bottom: none; }
+td code { font-size: 0.84em; }
+
+/* ------------------------------------------------------------------ code blocks */
+.blk { margin: 2.5mm 0 4mm 0; border-radius: 16px; overflow: hidden; break-inside: avoid; }
+.blk pre {
+  margin: 0; padding: 3mm 4.5mm 3.4mm 4.5mm;
+  font-family: var(--font-mono); font-size: 8.2pt; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+.blk pre code { background: none; padding: 0; font-size: 1em; color: inherit; border-radius: 0; }
+.blk figcaption { display: flex; align-items: baseline; gap: 3mm; padding: 2.6mm 4.5mm 0 4.5mm; }
+.blk figcaption .ttl { font-size: 9pt; font-weight: 600; color: var(--ink); }
+.blk figcaption .ttl code { font-size: 0.92em; }
+.blk figcaption .path { margin-left: auto; font-family: var(--font-mono); font-size: 7.2pt; color: var(--n600); }
+.listing { background: var(--navy-100); }
+.listing .ov { color: var(--navy); }
+.listing pre { color: var(--ink); }
+.snippet { background: var(--navy-100); }
+.snippet pre { color: var(--ink); }
+.plain { background: var(--n100); box-shadow: inset 0 0 0 1px var(--n200); }
+.plain pre { color: var(--ink); }
+.terminal { background: var(--navy); }
+.terminal .ov { color: var(--amber); }
+.terminal pre { color: #fff; }
+.output { background: var(--n200); }
+.output pre { color: var(--ink); }
+.output .ov { color: var(--n600); }
+/* long listings may break across pages */
+.listing.long { break-inside: auto; }
+
+/* syntax colours — Visual Studio Code "Light+" on light blocks, "Dark+" in terminals */
+.hl .t-kw { color: #0000ff; }
+.hl .t-ctl { color: #af00db; }
+.hl .t-fn { color: #795e26; }
+.hl .t-ty { color: #267f99; }
+.hl .t-var { color: #001080; }
+.hl .t-const { color: #0070c1; }
+.hl .t-str { color: #a31515; }
+.hl .t-esc { color: #ee0000; }
+.hl .t-num { color: #098658; }
+.hl .t-com { color: #008000; }
+.hl .t-tag { color: #800000; }
+.hl .t-attr { color: #e50000; }
+.hl .t-val { color: #0000ff; }
+.hl .t-lvl-info { color: #267f99; }
+.hl .t-lvl-warn { color: #9a6700; font-weight: 600; }
+.hl .t-lvl-err { color: #cd3131; font-weight: 600; }
+.terminal pre { color: #d4d4d4; }
+.terminal .hl .t-cmd { color: #dcdcaa; }
+.terminal .hl .t-flag { color: #9cdcfe; }
+.terminal .hl .t-str { color: #ce9178; }
+.terminal .hl .t-num { color: #b5cea8; }
+.terminal .hl .t-com { color: #6a9955; }
+.terminal .hl .t-ph { color: #4ec9b0; font-style: italic; }
+
+/* ------------------------------------------------------------------ figures */
+.fig { margin: 4mm 0 5mm 0; break-inside: avoid; text-align: center; }
+.fig svg { width: 100%; height: auto; display: block; margin: 0 auto; }
+.fig.photo img { max-width: 100%; max-height: 85mm; border-radius: 20px; display: block; margin: 0 auto; }
+.fig figcaption { margin-top: 2.6mm; font-size: 8.8pt; color: var(--n600); text-align: left; line-height: 1.45; }
+.fig figcaption .ov { color: var(--navy); margin-right: 1.5mm; }
+
+/* ------------------------------------------------------------------ boxes */
+.box {
+  border-radius: 20px; padding: 4.2mm 5mm 2.4mm 5mm; margin: 4mm 0 4.5mm 0;
+  position: relative; break-inside: avoid;
+}
+.box::before {
+  content: ""; position: absolute; top: -3px; left: 6mm; width: 56px; height: 6px; border-radius: 3px;
+}
+.box > .ov { display: block; margin-bottom: 0.8mm; }
+.box-title { font-family: var(--font-display); font-weight: 600; font-size: 11pt; color: var(--navy); margin-bottom: 1.5mm; }
+.box p:last-child, .box ul:last-child, .box ol:last-child { margin-bottom: 2mm; }
+.box .blk { margin: 2mm 0 3mm 0; }
+.note { background: var(--navy-100); }
+.note::before { background: var(--navy); }
+.note > .ov { color: var(--navy); }
+.tip { background: var(--amber-200); }
+.tip::before { background: var(--amber); }
+.tip > .ov { color: var(--navy-900); }
+.tip code { background: rgba(255,255,255,.65); }
+.warning { background: #f6dedb; }
+.warning::before { background: var(--danger); }
+.warning > .ov { color: var(--danger); }
+.warning code { background: rgba(255,255,255,.6); }
+/* a box inside an exercise: white ground, so that it stands out from the exercise */
+.exercise .box { background: var(--white, #fff); border: 1px solid var(--n200, #e2e8ec); }
+
+.deepdive { background: var(--navy-100); }
+.deepdive::before { background: var(--teal); }
+.deepdive > .ov { color: var(--teal); }
+.deepdive .fig svg { background: #fff; border-radius: 14px; padding: 3mm; }
+.mission { background: var(--navy); color: var(--on-navy-muted); }
+.mission::before { background: var(--amber); }
+.mission > .ov { color: var(--amber); }
+.mission .box-title { color: #fff; font-size: 12.5pt; }
+.mission strong { color: #fff; }
+.mission code { background: rgba(255,255,255,.12); color: #fff; }
+.exercise { background: var(--navy-100); padding: 0; overflow: hidden; break-inside: auto; }
+.exercise::before { display: none; }
+.ex-head { background: var(--navy); padding: 3.2mm 5mm 3mm 5mm; display: flex; gap: 3.5mm; align-items: baseline; border-radius: 20px 20px 0 0; }
+.ex-head .ov { color: var(--amber); }
+.ex-title { font-family: var(--font-display); font-weight: 600; color: #fff; font-size: 11.5pt; }
+.ex-title code { background: rgba(255,255,255,.14); color: #fff; }
+.exercise .box-body { padding: 3.5mm 5mm 1.5mm 5mm; }
+.exercise .tip { background: var(--amber-200); }
+.exercise .output { background: #fff; }
+.blk.long, .box.long { break-inside: auto; }
+.note code, .deepdive code, .exercise .box-body code { background: rgba(255,255,255,.75); }
+.exercise .listing, .exercise .snippet, .deepdive .listing, .note .snippet { background: #fff; }
+/* page-break refinements */
+.blk, .box { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.blk pre { orphans: 5; widows: 5; }
+.blk figcaption { flex-wrap: wrap; row-gap: 0.6mm; }
+.blk figcaption .ov { white-space: nowrap; }
+.blk figcaption .path { white-space: nowrap; }
+p, li { orphans: 3; widows: 3; }
+code, pre, .blk pre { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
+.contents { columns: auto; display: grid; grid-auto-flow: column; column-gap: 10mm; grid-template-columns: 1fr 1fr; }
+
+/* code blocks inside boxes keep their own colours */
+.box .blk pre code, .exercise .box-body .blk pre code { background: none; padding: 0; color: inherit; }
+/* keep captions with their code, and bold lead-in paragraphs with what follows */
+.blk figcaption { break-after: avoid; }
+p.lead { break-after: avoid; }
+/* long tables may break between rows */
+.table-wrap.long { break-inside: auto; }
+tr { break-inside: avoid; }
+
+
+/* ------------------------------------------------------------------ generic Markdown */
+main h4 {
+  font-family: var(--font-display); font-weight: 600; color: var(--ink);
+  font-size: 10.8pt; margin: 4.5mm 0 1.5mm 0; break-after: avoid;
+}
+main h5, main h6 { font-family: var(--font-display); font-weight: 600; color: var(--n700); font-size: 10pt; margin: 4mm 0 1mm 0; break-after: avoid; }
+blockquote {
+  margin: 3mm 0 4mm 0; padding: 2.5mm 5mm; border-left: 4px solid var(--amber);
+  background: var(--n100); border-radius: 0 14px 14px 0; color: var(--n700);
+}
+blockquote p:last-child { margin-bottom: 0; }
+hr { border: none; height: 1px; background: var(--n200); margin: 6mm 0; }
+main img { max-width: 100%; }
+main > p > img, .box p > img { border-radius: 12px; }
+/* fenced code that sits inside a list item, rendered by the Markdown library */
+main li pre, main > pre, .box pre:not(.blk pre) {
+  background: var(--navy-100); border-radius: 12px; padding: 3mm 4.5mm; margin: 2mm 0 3mm 0;
+  font-family: var(--font-mono); font-size: 8.2pt; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+main li pre code, main > pre code { background: none; padding: 0; font-size: 1em; }
+.footnote { font-size: 8.8pt; color: var(--n600); margin-top: 8mm; }
+.footnote hr { margin: 0 0 3mm 0; width: 40mm; }
+.footnote ol { padding-left: 5mm; }
+sup.fnref { line-height: 0; }
+sup.fnref a { text-decoration: none; color: var(--navy-500); font-weight: 700; font-size: 0.8em; }
+li.task { list-style: none; margin-left: -5mm; }
+li.task input { margin: 0 2mm 0 0; accent-color: var(--navy); }
+.fig.image img { max-width: 100%; max-height: 120mm; display: block; margin: 0 auto; border-radius: 14px; }
+.fig.image.svg img { border-radius: 0; }
+/* important / caution, from GitHub-style alerts */
+.important { background: #efe3ec; }
+.important::before { background: var(--plum); }
+.important > .ov { color: var(--plum); }
+.caution { background: #f6dedb; }
+.caution::before { background: var(--danger); }
+.caution > .ov { color: var(--danger); }
+.important code, .caution code { background: rgba(255,255,255,.6); }
+/* cover without organisation: author and date only */
+.cover-block.compact { height: 52mm; }
+.cover-block .cb-meta:first-child { margin-top: 0; font-size: 12pt; font-family: var(--font-display); font-weight: 600; }
+.cover .kicker { color: var(--n600); }
+.contents li .lvl3 { padding-left: 9mm; }
+.cover h1 + .contents-ov { margin-top: 12mm; }
+/* title block when the cover is turned off */
+.doc-head { margin: 0 0 8mm 0; }
+.doc-head h1 {
+  font-family: var(--font-display); font-weight: 600; color: var(--navy);
+  font-size: 28pt; line-height: 1.08; letter-spacing: -0.025em; margin: 2mm 0 2.5mm 0;
+}
+.doc-head .subtitle { font-size: 12pt; color: var(--n700); margin: 0 0 2mm 0; }
+.doc-head .doc-meta { font-size: 9.5pt; color: var(--n600); margin-bottom: 4mm; }
+.doc-head .rail { width: 70mm; }
