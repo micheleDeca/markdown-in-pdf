@@ -1,6 +1,11 @@
 # Markdown in PDF
 
-A macOS app that converts Markdown files, including Obsidian notes, to PDF. It comes with four themes: Classic, GitHub, Modern and COLLAB (the house style of the COLLAB lab, University of Bari).
+A macOS app to read, edit and convert Markdown files, including Obsidian notes:
+
+- a **viewer**: open `.md` files in tabs and read them already formatted, or edit them with a live preview beside the text, in four styles (GitHub, Classic, Modern, COLLAB);
+- a **PDF converter** with four themes: Classic, GitHub, Modern and COLLAB (the house style of the COLLAB lab, University of Bari).
+
+![The viewer with text and preview side by side](docs/images/viewer-split.png)
 
 The app's interface is in Italian.
 
@@ -34,14 +39,16 @@ bash build.sh
 
 The full [user guide](docs/user-guide.md) explains every option. In short:
 
-- Drag one or more `.md` files, or a whole folder, into the app window.
-- You can also drop files on the app's Dock icon, use right-click → Open With → Markdown in PDF, or right-click → Services → Converti in PDF.
+- The app opens on **Home**, with two drop areas: **Apri e leggi** (open and read) and **Converti in PDF** (convert to PDF), plus your recent files and the list of conversions.
+- **To read or edit** a file, drop it on *Apri e leggi*, open it with ⌘O, drag it onto the app's Dock icon, or right-click it in Finder → Open With → Markdown in PDF. Each file opens in a new tab; the house button brings you back to Home. Choose between reading view, text and preview side by side, or text only, and pick the preview style with the palette button. Changes are saved automatically.
+- **To convert** files, drop `.md` files or a whole folder on *Converti in PDF*, use right-click → Services → Converti in PDF in Finder, or click **Esporta PDF** in the viewer.
 - At the top of the window, pick the theme and where to save the PDFs: next to the source file, in a fixed folder, or ask every time.
 - Everything else is in Settings (⌘,): paper size and orientation, margins, font, line spacing, table of contents, section numbering, page numbers, header text, and the Obsidian options.
 - With the COLLAB theme, title, subtitle, author, cover and boxes are set in the Markdown file itself: see [`collab-md2pdf/README.md`](collab-md2pdf/README.md).
 
 ## How it works
 
+- **Viewer.** The same Obsidian clean-up, then Pandoc converts the text to HTML, shown in a web view with a GitHub-like style that follows the system's light or dark mode.
 - **Classic, GitHub and Modern themes.** The app first rewrites Obsidian syntax as standard Markdown: embedded images `![[image.png]]`, internal links `[[Note|alias]]`, callouts `> [!note]`, highlights `==text==` and comments `%% … %%`. Pandoc then converts the result to Typst, and Typst renders the PDF.
 - **COLLAB theme.** The file is passed to `collab-md2pdf/md2pdf.py`, which builds an HTML page with the lab's stylesheet and prints it to PDF with Chromium.
 

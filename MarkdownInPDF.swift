@@ -1,12 +1,15 @@
-// Markdown in PDF — converte file Markdown (anche note di Obsidian) in PDF.
+// Markdown in PDF — visualizzatore di file Markdown (anche note di Obsidian) e convertitore in PDF.
 // Motori: Pandoc + Typst (temi Classico, GitHub, Moderno) oppure md2pdf.py (tema COLLAB).
+// Anteprima: Pandoc -> HTML in una WKWebView.
+// Autore: Michele De Carolis — https://github.com/micheleDeca/markdown-in-pdf
 // Compilazione: build.sh
 //
-// Nota: niente @State né altre macro di SwiftUI, perché i Command Line Tools
+// Nota: niente @State, @StateObject né altre macro di SwiftUI, perché i Command Line Tools
 // (senza Xcode completo) non includono il plugin che le compila.
 
 import SwiftUI
 import AppKit
+import WebKit
 import UniformTypeIdentifiers
 
 // MARK: - Chiavi delle impostazioni
@@ -55,7 +58,20 @@ enum Keys {
     static let typstPath = "typstPath"
     static let extraPandocArgs = "extraPandocArgs"
     static let keepTyp = "keepTyp"
+    // Visualizzatore
+    static let viewerMode = "viewerMode"            // preview | split | source
+    static let previewFontSize = "previewFontSize"
+    static let previewWidth = "previewWidth"        // px, 0 = tutta la finestra
+    static let editorFontSize = "editorFontSize"
+    static let previewTheme = "previewTheme"        // github | classico | moderno | collab
+    static let homeList = "homeList"                // recent | jobs
 }
+
+/// Identificatore comune: Home e documenti stanno nella stessa finestra, come schede.
+let tabGroupID = "markdown-in-pdf"
+
+let repositoryURL = "https://github.com/micheleDeca/markdown-in-pdf"
+let authorName = "Michele De Carolis"
 
 let defaultFont = "Dal tema"
 let availableFonts = [defaultFont, "Libertinus Serif", "Helvetica Neue", "Avenir Next", "Charter",
@@ -100,6 +116,12 @@ let defaultSettings: [String: Any] = [
     Keys.typstPath: "",
     Keys.extraPandocArgs: "",
     Keys.keepTyp: false,
+    Keys.viewerMode: "preview",
+    Keys.previewFontSize: 16,
+    Keys.previewWidth: 860,
+    Keys.editorFontSize: 14,
+    Keys.previewTheme: "github",
+    Keys.homeList: "recent",
 ]
 
 func registerDefaults() {
@@ -267,6 +289,7 @@ final class Preprocessor {
     enum Mode {
         case typst   // per Pandoc + Typst
         case collab  // per md2pdf.py del COLLAB
+        case html    // per l'anteprima del visualizzatore
     }
 
     let mdDir: URL
@@ -353,7 +376,7 @@ final class Preprocessor {
         switch mode {
         case .typst:
             return "<\(url.path)>"
-        case .collab:
+        case .collab, .html:
             return url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path
         }
     }
@@ -431,7 +454,7 @@ final class Preprocessor {
                 case .collab:
                     let mapped = Preprocessor.collabKinds[kind] ?? "NOTE"
                     return "\(prefix)[!\(mapped)] \(title)"
-                case .typst:
+                case .typst, .html:
                     let shown = title.isEmpty ? kind.capitalized : title
                     return "\(prefix)**\(shown)**"
                 }
@@ -447,7 +470,7 @@ final class Preprocessor {
                     return "*[immagine non trovata: \(target)]*"
                 }
                 var attributes = ""
-                if self.mode == .typst,
+                if self.mode != .collab,
                    let size = g[4]?.trimmingCharacters(in: .whitespaces),
                    let width = size.split(separator: "x").first,
                    !width.isEmpty, width.allSatisfy({ $0.isNumber }) {
@@ -464,8 +487,17 @@ final class Preprocessor {
         if options.obsWikilinks {
             text = Preprocessor.replace(text,
                                         pattern: #"(?<!!)\[\[([^\]\|#]+)(#[^\]\|]*)?(\|([^\]]*))?\]\]"#) { g in
-                if let alias = g[4], !alias.isEmpty { return alias }
-                return (g[1] ?? "").trimmingCharacters(in: .whitespaces)
+                let target = (g[1] ?? "").trimmingCharacters(in: .whitespaces)
+                var label = target
+                if let alias = g[4], !alias.isEmpty { label = alias }
+                // Nell'anteprima il collegamento resta cliccabile e apre l'altra nota
+                if self.mode == .html {
+                    let file = target.lowercased().hasSuffix(".md") ? target : target + ".md"
+                    if let url = self.resolve(file) {
+                        return "[\(label)](\(self.formatPath(url)))"
+                    }
+                }
+                return label
             }
         }
 
@@ -474,7 +506,7 @@ final class Preprocessor {
             text = Preprocessor.replace(text, pattern: #"==(?=\S)([^=\n]+?)(?<=\S)=="#) { g in
                 let inner = g[1] ?? ""
                 switch self.mode {
-                case .collab:
+                case .collab, .html:
                     return "<mark>\(inner)</mark>"
                 case .typst:
                     if inner.contains("`") { return nil }
@@ -492,6 +524,18 @@ final class Preprocessor {
             let decoded = dest.removingPercentEncoding ?? dest
             guard let url = self.resolve(decoded) else { return nil }
             return "![\(g[1] ?? "")](\(self.formatPath(url))\(g[3] ?? ""))"
+        }
+
+        // Anteprima: link relativi ad altri file -> percorso assoluto, così restano cliccabili
+        if mode == .html {
+            text = Preprocessor.replace(text, pattern: #"(?<!!)\[([^\]]*)\]\(([^)\s]+)\)"#) { g in
+                let dest = g[2] ?? ""
+                if dest.hasPrefix("/") || dest.hasPrefix("#") || dest.contains(":") { return nil }
+                let decoded = dest.removingPercentEncoding ?? dest
+                let url = self.mdDir.appendingPathComponent(decoded).standardizedFileURL
+                guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return "[\(g[1] ?? "")](\(self.formatPath(url)))"
+            }
         }
 
         return text
@@ -748,7 +792,9 @@ enum Converter {
 
     // MARK: Conversione principale
 
-    static func convert(_ input: URL, to output: URL, options o: ConversionOptions) -> Result<ConversionResult, ConversionError> {
+    /// `textOverride`: testo da usare al posto del contenuto del file (export dal visualizzatore).
+    static func convert(_ input: URL, to output: URL, options o: ConversionOptions,
+                        textOverride: String? = nil) -> Result<ConversionResult, ConversionError> {
         let fm = FileManager.default
         try? fm.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
 
@@ -760,7 +806,7 @@ enum Converter {
         }
         defer { try? fm.removeItem(at: tmp) }
 
-        guard let text = try? String(contentsOf: input, encoding: .utf8) else {
+        guard let text = textOverride ?? (try? String(contentsOf: input, encoding: .utf8)) else {
             return .failure(ConversionError(message: "Impossibile leggere il file (deve essere un testo UTF-8).", log: ""))
         }
 
@@ -845,6 +891,7 @@ struct Job: Identifiable {
     var message: String = ""
     var log: String = ""
     var duration: Double = 0
+    var textOverride: String? = nil
 }
 
 @MainActor
@@ -855,6 +902,11 @@ final class AppModel: ObservableObject {
     @Published var missingTools: [String] = []
     @Published var collabInstalled = false
     @Published var isDropTargeted = false
+    @Published var isOpenDropTargeted = false
+    @Published var recents: [URL] = []
+
+    /// La finestra Home, per il pulsante "Home" dei documenti.
+    weak var homeWindow: NSWindow?
 
     private var queue: [UUID] = []
     private var isRunning = false
@@ -974,15 +1026,54 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Visualizzatore
+
+    /// Apre i file nel visualizzatore (ognuno in una nuova scheda).
+    func open(_ urls: [URL]) {
+        for file in AppModel.markdownFiles(in: urls) {
+            NSDocumentController.shared.openDocument(withContentsOf: file, display: true) { _, _, _ in }
+        }
+    }
+
+    /// Finestra standard "Apri…" del visualizzatore.
+    func showOpenPanel() {
+        NSDocumentController.shared.openDocument(nil)
+    }
+
+    func refreshRecents() {
+        recents = NSDocumentController.shared.recentDocumentURLs
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    func clearRecents() {
+        NSDocumentController.shared.clearRecentDocuments(nil)
+        refreshRecents()
+    }
+
     // MARK: Coda di conversione
 
     func add(_ urls: [URL]) {
-        for file in AppModel.markdownFiles(in: urls) {
+        let files = AppModel.markdownFiles(in: urls)
+        if !files.isEmpty {
+            UserDefaults.standard.set("jobs", forKey: Keys.homeList)   // mostra l'elenco delle conversioni
+        }
+        for file in files {
             guard let output = plannedOutput(for: file) else { continue }
             let job = Job(input: file, output: output, state: .waiting)
             jobs.insert(job, at: 0)
             queue.append(job.id)
         }
+        runNext()
+    }
+
+    /// Esporta in PDF il testo aperto nel visualizzatore.
+    func export(text: String, source: URL) {
+        guard let output = plannedOutput(for: source) else { return }
+        UserDefaults.standard.set("jobs", forKey: Keys.homeList)
+        var job = Job(input: source, output: output, state: .waiting)
+        job.textOverride = text
+        jobs.insert(job, at: 0)
+        queue.append(job.id)
         runNext()
     }
 
@@ -1018,11 +1109,12 @@ final class AppModel: ObservableObject {
         jobs[index].state = .running
         let input = jobs[index].input
         let output = jobs[index].output
+        let textOverride = jobs[index].textOverride
         let options = ConversionOptions.current()
         let start = Date()
         isRunning = true
         Task.detached(priority: .userInitiated) {
-            let result = Converter.convert(input, to: output, options: options)
+            let result = Converter.convert(input, to: output, options: options, textOverride: textOverride)
             let elapsed = Date().timeIntervalSince(start)
             await MainActor.run {
                 AppModel.shared.finish(id: id, result: result, duration: elapsed)
@@ -1095,6 +1187,7 @@ struct ContentView: View {
     @AppStorage(Keys.fontSize) private var fontSize = 11
     @AppStorage(Keys.toc) private var toc = false
     @AppStorage(Keys.numberSections) private var numberSections = false
+    @AppStorage(Keys.homeList) private var homeList = "recent"
 
     private var isCollab: Bool { themeID == "collab" }
 
@@ -1110,20 +1203,31 @@ struct ContentView: View {
                        title: "Il tema COLLAB non è installato",
                        detail: "Rilancia build.sh dal terminale per installarlo.")
             }
-            dropZone
+            dropZones
             quickSettings
-            results
+            bottomSection
         }
         .padding(16)
-        .frame(minWidth: 660, minHeight: 620)
+        .frame(minWidth: 700, minHeight: 700)
+        .background(TabGroupJoiner(role: .home))
+        .onAppear { model.refreshRecents() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            model.refreshRecents()
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
+                    model.showOpenPanel()
+                } label: {
+                    Label("Apri…", systemImage: "doc.text.magnifyingglass")
+                }
+                .help("Apri un file .md nel visualizzatore (⌘O)")
+                Button {
                     model.chooseFiles()
                 } label: {
-                    Label("Converti file…", systemImage: "doc.badge.plus")
+                    Label("Converti file…", systemImage: "arrow.down.doc")
                 }
-                .help("Scegli i file .md da convertire (⌘O)")
+                .help("Scegli i file .md da convertire (⌘⇧O)")
                 SettingsLink {
                     Label("Impostazioni", systemImage: "gearshape")
                 }
@@ -1157,28 +1261,108 @@ struct ContentView: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
     }
 
-    private var dropZone: some View {
+    private func dropCard(title: String, subtitle: String, icon: String, buttonTitle: String,
+                          targeted: Bool, action: @escaping () -> Void) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14)
-                .fill(model.isDropTargeted ? Color.accentColor.opacity(0.10) : Color.clear)
+                .fill(targeted ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.04))
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(model.isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.5),
+                .strokeBorder(targeted ? Color.accentColor : Color.secondary.opacity(0.45),
                               style: StrokeStyle(lineWidth: 2, dash: [7]))
-            VStack(spacing: 8) {
-                Image(systemName: "doc.richtext")
-                    .font(.system(size: 32))
-                    .foregroundStyle(.secondary)
-                Text("Trascina qui i file .md o una cartella")
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 30))
+                    .foregroundStyle(targeted ? Color.accentColor : Color.secondary)
+                Text(title)
                     .font(.headline)
-                Button("Scegli file…") { model.chooseFiles() }
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button(buttonTitle, action: action)
+                    .padding(.top, 2)
+            }
+            .padding(12)
+        }
+        .frame(height: 150)
+    }
+
+    private var dropZones: some View {
+        HStack(spacing: 12) {
+            dropCard(title: "Apri e leggi",
+                     subtitle: "Trascina qui i file .md: ognuno si apre in una nuova scheda",
+                     icon: "doc.text.magnifyingglass",
+                     buttonTitle: "Apri…",
+                     targeted: model.isOpenDropTargeted) {
+                model.showOpenPanel()
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                model.open(urls)
+                return true
+            } isTargeted: { targeted in
+                model.isOpenDropTargeted = targeted
+            }
+
+            dropCard(title: "Converti in PDF",
+                     subtitle: "Trascina qui i file .md o una cartella",
+                     icon: "arrow.down.doc",
+                     buttonTitle: "Scegli file…",
+                     targeted: model.isDropTargeted) {
+                model.chooseFiles()
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                model.add(urls)
+                return true
+            } isTargeted: { targeted in
+                model.isDropTargeted = targeted
             }
         }
-        .frame(height: 140)
-        .dropDestination(for: URL.self) { urls, _ in
-            model.add(urls)
-            return true
-        } isTargeted: { targeted in
-            model.isDropTargeted = targeted
+    }
+
+    private var bottomSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("", selection: $homeList) {
+                Text("File recenti").tag("recent")
+                Text(model.jobs.isEmpty ? "Conversioni" : "Conversioni (\(model.jobs.count))").tag("jobs")
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 320)
+            if homeList == "jobs" {
+                results
+            } else {
+                recentList
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var recentList: some View {
+        if model.recents.isEmpty {
+            VStack(spacing: 6) {
+                Spacer()
+                Image(systemName: "clock")
+                    .font(.system(size: 26))
+                    .foregroundStyle(.tertiary)
+                Text("Nessun file aperto di recente")
+                    .foregroundStyle(.secondary)
+                Text("I file che apri nel visualizzatore compaiono qui.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            List {
+                ForEach(model.recents, id: \.self) { url in
+                    RecentRow(url: url, model: model)
+                }
+            }
+            .listStyle(.inset)
+            HStack {
+                Spacer()
+                Button("Svuota l'elenco dei recenti") { model.clearRecents() }
+            }
         }
     }
 
@@ -1276,7 +1460,7 @@ struct ContentView: View {
                     .foregroundStyle(.tertiary)
                 Text("Nessuna conversione per ora")
                     .foregroundStyle(.secondary)
-                Text("Puoi anche trascinare i file sull'icona nel Dock o usare il clic destro → Apri con.")
+                Text("Trascina i file nel riquadro «Converti in PDF» qui sopra.")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                 Spacer()
@@ -1302,6 +1486,45 @@ struct ContentView: View {
                 Button("Svuota elenco") { model.clearFinished() }
                     .disabled(model.doneCount + model.failedCount == 0)
             }
+        }
+    }
+}
+
+struct RecentRow: View {
+    let url: URL
+    let model: AppModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.text")
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(url.deletingPathExtension().lastPathComponent)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+                Text((url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            Button("Apri") { model.open([url]) }
+            Button {
+                model.add([url])
+            } label: {
+                Image(systemName: "arrow.down.doc")
+            }
+            .help("Converti in PDF")
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { model.open([url]) }
+        .contextMenu {
+            Button("Apri nel visualizzatore") { model.open([url]) }
+            Button("Converti in PDF") { model.add([url]) }
+            Button("Mostra nel Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         }
     }
 }
@@ -1353,7 +1576,9 @@ struct JobRow: View {
                 .disabled(job.state != .done)
             Button("Mostra nel Finder") { NSWorkspace.shared.activateFileViewerSelecting([job.output]) }
                 .disabled(job.state != .done)
-            Button("Apri il file Markdown") { NSWorkspace.shared.open(job.input) }
+            Button("Apri il file Markdown nel visualizzatore") {
+                NSDocumentController.shared.openDocument(withContentsOf: job.input, display: true) { _, _, _ in }
+            }
             Divider()
             Button("Converti di nuovo") { model.retry(job) }
                 .disabled(!canRetry)
@@ -1424,6 +1649,501 @@ struct JobRow: View {
     }
 }
 
+// MARK: - Schede: Home e documenti nella stessa finestra
+
+enum WindowRole {
+    case home
+    case document
+}
+
+/// Vista invisibile che, appena entra in una finestra, la mette nel gruppo di schede dell'app.
+struct TabGroupJoiner: NSViewRepresentable {
+    let role: WindowRole
+
+    func makeNSView(context: Context) -> TabGroupView {
+        TabGroupView(role: role)
+    }
+
+    func updateNSView(_ nsView: TabGroupView, context: Context) {}
+}
+
+final class TabGroupView: NSView {
+    let role: WindowRole
+
+    init(role: WindowRole) {
+        self.role = role
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) non usato")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window = window else { return }
+        window.tabbingIdentifier = tabGroupID
+        window.tabbingMode = .preferred
+        if role == .home {
+            AppModel.shared.homeWindow = window
+        }
+        Task { @MainActor in
+            self.joinTabGroup(window)
+        }
+    }
+
+    private func joinTabGroup(_ window: NSWindow) {
+        if let siblings = window.tabbedWindows, siblings.count > 1 { return }   // è già in un gruppo
+        let others = NSApp.windows.filter {
+            $0 !== window && $0.tabbingIdentifier == tabGroupID && $0.isVisible
+        }
+        guard let host = others.first(where: { $0.isKeyWindow }) ?? others.first else { return }
+        host.addTabbedWindow(window, ordered: .above)
+        window.makeKeyAndOrderFront(nil)
+    }
+}
+
+// MARK: - Visualizzatore: documento
+
+extension UTType {
+    static var markdownText: UTType {
+        UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)
+    }
+}
+
+struct MarkdownDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.markdownText, .plainText] }
+    static var writableContentTypes: [UTType] { [.markdownText] }
+
+    var text: String
+
+    init(text: String = "") {
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents,
+              let text = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.text = text
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
+// MARK: - Visualizzatore: Markdown -> HTML
+
+enum PreviewRenderer {
+    static func escapeHTML(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    static func page(body: String, fontSize: Int, maxWidth: Int, theme: String) -> String {
+        let width = maxWidth > 0 ? "\(maxWidth)px" : "none"
+        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>:root { --font-size: \(fontSize)px; --max-width: \(width); }\n"
+            + previewCSS + "\n" + themeCSS(theme)
+            + "</style></head><body><article class=\"markdown-body\">"
+            + body
+            + "</article></body></html>"
+    }
+
+    /// Indirizzo di un font del tema COLLAB incluso nell'app.
+    static func collabFont(_ file: String) -> String {
+        guard let resources = Bundle.main.resourceURL else { return "" }
+        return resources.appendingPathComponent("collab-md2pdf/collab/fonts/" + file).absoluteString
+    }
+
+    /// Modelli di visualizzazione dell'anteprima (in aggiunta allo stile di base, simile a GitHub).
+    static func themeCSS(_ theme: String) -> String {
+        switch theme {
+        case "classico":
+            return """
+            body, h1, h2, h3, h4, h5, h6 { font-family: "Charter", "Georgia", "Times New Roman", serif; }
+            h1, h2 { border-bottom: none; }
+            pre { border-radius: 4px; }
+            @media (prefers-color-scheme: light) {
+              a { color: #1a4fa0; }
+              pre { background: #f5f5f4; }
+            }
+            @media (prefers-color-scheme: dark) {
+              a { color: #79a6ff; }
+              pre { background: #1c1c1e; }
+            }
+            """
+        case "moderno":
+            return """
+            body { font-family: "Avenir Next", "Helvetica Neue", sans-serif; }
+            h1, h2 { border-bottom: none; }
+            pre { border-radius: 0 8px 8px 0; border-left: 3px solid; }
+            blockquote { border-left: 3px solid; padding: .6em 1em; border-radius: 0 8px 8px 0; }
+            @media (prefers-color-scheme: light) {
+              h1, h2, h3, h4, h5, h6, a { color: #1a4fa0; }
+              pre, blockquote { background: #f3f5f9; border-color: #1a4fa0; color: inherit; }
+              th { background: #eef1f6; }
+            }
+            @media (prefers-color-scheme: dark) {
+              h1, h2, h3, h4, h5, h6, a { color: #7fb0ff; }
+              pre, blockquote { background: #161d29; border-color: #4a7fd6; color: inherit; }
+              th { background: #161d29; }
+            }
+            """
+        case "collab":
+            return """
+            @font-face { font-family: "Manrope"; font-weight: 200 800; src: url("\(collabFont("manrope-latin.woff2"))") format("woff2"); }
+            @font-face { font-family: "Manrope"; font-weight: 200 800; src: url("\(collabFont("manrope-latin-ext.woff2"))") format("woff2"); unicode-range: U+0100-024F, U+1E00-1EFF; }
+            @font-face { font-family: "Outfit"; font-weight: 100 900; src: url("\(collabFont("outfit-latin.woff2"))") format("woff2"); }
+            @font-face { font-family: "Outfit"; font-weight: 100 900; src: url("\(collabFont("outfit-latin-ext.woff2"))") format("woff2"); unicode-range: U+0100-024F, U+1E00-1EFF; }
+            @font-face { font-family: "JetBrains Mono"; font-weight: 100 800; src: url("\(collabFont("jetbrains-mono-latin.woff2"))") format("woff2"); }
+            body { font-family: "Manrope", -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
+            h1, h2, h3, h4, h5, h6, th { font-family: "Outfit", -apple-system, sans-serif; letter-spacing: -0.015em; }
+            h1 { font-size: 2.3em; border-bottom: none; }
+            h2 { border-bottom: 2px solid #f4b41c; }
+            code { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; }
+            pre { border-radius: 14px; }
+            blockquote { border-left: 4px solid #f4b41c; padding: .6em 1em; border-radius: 0 14px 14px 0; }
+            th, td { border: none; border-bottom: 1px solid; }
+            @media (prefers-color-scheme: light) {
+              body { color: #3d4c57; }
+              h1, h2, h3, h4, h5, h6 { color: #143d59; }
+              strong { color: #0e1a24; }
+              a { color: #1d5077; }
+              code { background: #e8f0f6; color: #0a2537; }
+              pre { background: #e8f0f6; }
+              blockquote { background: #f1f4f6; color: #3d4c57; }
+              th { background: #e8f0f6; color: #143d59; }
+              th, td { border-color: #e2e8ec; }
+              mark { background: #fdeec4; }
+              ol li::marker { color: #143d59; font-weight: 700; }
+              ul li::marker { color: #5a8fb5; }
+              code span.kw { color: #0000ff; } code span.cf { color: #af00db; }
+              code span.fu { color: #795e26; } code span.dt { color: #267f99; }
+              code span.st, code span.ch { color: #a31515; }
+              code span.dv, code span.bn, code span.fl { color: #098658; }
+              code span.co { color: #008000; } code span.va { color: #001080; }
+            }
+            @media (prefers-color-scheme: dark) {
+              body { background: #0a2537; color: #c6cfd5; }
+              h1, h2, h3, h4, h5, h6, strong { color: #ffffff; }
+              a { color: #9cbbd1; }
+              code, pre { background: #0f3149; color: #e8f0f6; }
+              blockquote { background: #0f3149; color: #c6cfd5; }
+              th { background: #0f3149; color: #ffffff; }
+              th, td { border-color: #1d5077; }
+            }
+            """
+        default:
+            return ""
+        }
+    }
+
+    static func html(for text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String) -> String {
+        let options = ConversionOptions.current()
+        guard let pandoc = Converter.tool("pandoc", override: options.pandocPath) else {
+            return page(body: "<p class=\"error\">Per l'anteprima serve Pandoc. Nel Terminale: <code>brew install pandoc</code></p>",
+                        fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+        }
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("markdown-in-pdf-render-" + UUID().uuidString, isDirectory: true)
+        try? fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+
+        let base = fileURL ?? work.appendingPathComponent("senza-titolo.md")
+        let prepared = Preprocessor(mdFile: base, mode: .html, options: options).process(text)
+        do {
+            try prepared.write(to: work.appendingPathComponent("input.md"), atomically: true, encoding: .utf8)
+        } catch {
+            return page(body: "<p class=\"error\">Impossibile preparare l'anteprima.</p>", fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+        }
+        let args = ["input.md", "-f", "commonmark_x+yaml_metadata_block", "-t", "html5",
+                    "--mathml", "--wrap=none", "-o", "output.html"]
+        let (code, log) = Converter.run(pandoc, args, in: work)
+        guard code == 0,
+              let body = try? String(contentsOf: work.appendingPathComponent("output.html"), encoding: .utf8) else {
+            return page(body: "<pre class=\"error\">" + escapeHTML(Converter.trimmed(log)) + "</pre>",
+                        fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+        }
+        return page(body: body, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+    }
+
+    /// Stile dell'anteprima, simile a GitHub, chiaro o scuro come il sistema.
+    static let previewCSS = """
+    :root { color-scheme: light dark; }
+    body { margin: 0; padding: 32px 40px 96px; font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+           font-size: var(--font-size); line-height: 1.6; color: #1f2328; background: #ffffff; }
+    .markdown-body { max-width: var(--max-width); margin: 0 auto; }
+    .markdown-body > :first-child { margin-top: 0; }
+    h1, h2, h3, h4, h5, h6 { font-weight: 600; line-height: 1.25; margin: 1.5em 0 0.6em; }
+    h1 { font-size: 2em; padding-bottom: .3em; border-bottom: 1px solid #d1d9e0; }
+    h2 { font-size: 1.5em; padding-bottom: .3em; border-bottom: 1px solid #d1d9e0; }
+    h3 { font-size: 1.25em; } h4 { font-size: 1em; } h5, h6 { font-size: .9em; }
+    p, ul, ol, dl, blockquote, table, pre, figure { margin: 0 0 1em; }
+    li + li { margin-top: .25em; }
+    a { color: #0969da; text-decoration: none; } a:hover { text-decoration: underline; }
+    code { font-family: "SF Mono", Menlo, monospace; font-size: .86em; background: rgba(175,184,193,.2);
+           padding: .15em .35em; border-radius: 6px; }
+    pre { background: #f6f8fa; padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.45; }
+    pre code { background: none; padding: 0; font-size: .86em; }
+    div.sourceCode { margin: 0 0 1em; } div.sourceCode pre { margin: 0; }
+    pre > code.sourceCode > span > a:first-child { display: none; }
+    blockquote { margin-left: 0; padding: 0 1em; color: #59636e; border-left: 4px solid #d1d9e0; }
+    table { border-collapse: collapse; display: block; overflow-x: auto; }
+    th, td { border: 1px solid #d1d9e0; padding: 6px 13px; } th { background: #f6f8fa; font-weight: 600; }
+    img { max-width: 100%; border-radius: 6px; }
+    figure { text-align: center; } figcaption { color: #59636e; font-size: .9em; margin-top: .4em; }
+    hr { border: none; height: 1px; background: #d1d9e0; margin: 2em 0; }
+    mark { background: #fff8c5; padding: 0 .15em; border-radius: 3px; }
+    ul.task-list { list-style: none; padding-left: 1.2em; }
+    ul.task-list input[type="checkbox"] { margin: 0 .5em 0 0; vertical-align: -.1em; }
+    section.footnotes { font-size: .9em; color: #59636e; border-top: 1px solid #d1d9e0; margin-top: 2em; padding-top: 1em; }
+    .error { color: #cf222e; white-space: pre-wrap; }
+    code span.kw, code span.cf, code span.im, code span.pp { color: #cf222e; }
+    code span.dt, code span.va { color: #953800; }
+    code span.dv, code span.bn, code span.fl, code span.cn, code span.bu, code span.at { color: #0550ae; }
+    code span.st, code span.ch, code span.ss, code span.vs, code span.sc { color: #0a3069; }
+    code span.co, code span.do, code span.cv, code span.an, code span.in { color: #6e7781; font-style: italic; }
+    code span.fu { color: #8250df; }
+    code span.al, code span.er { color: #cf222e; font-weight: bold; }
+    code span.wa { color: #9a6700; }
+    @media (prefers-color-scheme: dark) {
+      body { color: #e6edf3; background: #0d1117; }
+      h1, h2 { border-color: #3d444d; }
+      a { color: #4493f8; }
+      code { background: rgba(101,108,118,.2); }
+      pre { background: #151b23; }
+      blockquote { color: #9198a1; border-color: #3d444d; }
+      th, td { border-color: #3d444d; } th { background: #151b23; }
+      hr { background: #3d444d; }
+      mark { background: rgba(187,128,9,.35); color: inherit; }
+      section.footnotes, figcaption { color: #9198a1; border-color: #3d444d; }
+      code span.kw, code span.cf, code span.im, code span.pp { color: #ff7b72; }
+      code span.dt, code span.va { color: #ffa657; }
+      code span.dv, code span.bn, code span.fl, code span.cn, code span.bu, code span.at { color: #79c0ff; }
+      code span.st, code span.ch, code span.ss, code span.vs, code span.sc { color: #a5d6ff; }
+      code span.co, code span.do, code span.cv, code span.an, code span.in { color: #8b949e; }
+      code span.fu { color: #d2a8ff; }
+      .error { color: #ff7b72; }
+    }
+    """
+}
+
+// MARK: - Visualizzatore: anteprima (WKWebView)
+
+@MainActor
+final class PreviewCoordinator: NSObject, WKNavigationDelegate {
+    weak var webView: WKWebView?
+    private var lastKey: String? = nil
+    private var pending: Task<Void, Never>? = nil
+    private var generation = 0
+    private var savedScroll: Double = 0
+    private let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("markdown-in-pdf-preview-" + UUID().uuidString, isDirectory: true)
+
+    func update(text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String) {
+        let key = "\(fileURL?.path ?? "")|\(fontSize)|\(maxWidth)|\(theme)|\(text)"
+        if key == lastKey { return }
+        let first = lastKey == nil
+        lastKey = key
+        pending?.cancel()
+        pending = Task { @MainActor [weak self] in
+            if !first {
+                try? await Task.sleep(nanoseconds: 300_000_000)   // aspetta che finisci di scrivere
+            }
+            if Task.isCancelled { return }
+            self?.render(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+        }
+    }
+
+    private func render(text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String) {
+        generation += 1
+        let current = generation
+        let folder = self.folder
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let html = PreviewRenderer.html(for: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let page = folder.appendingPathComponent("anteprima-\(current).html")
+            try? html.write(to: page, atomically: true, encoding: .utf8)
+            await self?.show(page: page, generation: current)
+        }
+    }
+
+    private func show(page: URL, generation current: Int) async {
+        guard current == generation, let web = webView else { return }
+        if let y = try? await web.evaluateJavaScript("window.scrollY") as? Double {
+            savedScroll = y
+        }
+        guard current == generation else { return }
+        web.loadFileURL(page, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if savedScroll > 0 {
+            webView.evaluateJavaScript("window.scrollTo(0, \(savedScroll))", completionHandler: nil)
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url else {
+            return .allow
+        }
+        if url.isFileURL && ["md", "markdown"].contains(url.pathExtension.lowercased()) {
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
+            return .cancel
+        }
+        if let scheme = url.scheme, ["http", "https", "mailto"].contains(scheme) {
+            NSWorkspace.shared.open(url)
+            return .cancel
+        }
+        if url.isFileURL && url.fragment == nil {
+            NSWorkspace.shared.open(url)
+            return .cancel
+        }
+        return .allow
+    }
+}
+
+struct MarkdownPreview: NSViewRepresentable {
+    let text: String
+    let fileURL: URL?
+    let fontSize: Int
+    let maxWidth: Int
+    let theme: String
+
+    func makeCoordinator() -> PreviewCoordinator {
+        PreviewCoordinator()
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        webView.navigationDelegate = context.coordinator
+        context.coordinator.webView = webView
+        context.coordinator.update(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.update(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+    }
+}
+
+// MARK: - Visualizzatore: finestra del documento
+
+struct MarkdownDocumentView: View {
+    @Binding var document: MarkdownDocument
+    let fileURL: URL?
+
+    @AppStorage(Keys.viewerMode) private var mode = "preview"
+    @AppStorage(Keys.previewFontSize) private var previewFontSize = 16
+    @AppStorage(Keys.previewWidth) private var previewWidth = 860
+    @AppStorage(Keys.editorFontSize) private var editorFontSize = 14
+    @AppStorage(Keys.previewTheme) private var previewTheme = "github"
+
+    @Environment(\.openWindow) private var openWindow
+
+    /// Un documento nuovo, mai salvato, si apre sempre con il testo visibile.
+    private var shownMode: String {
+        (fileURL == nil && mode == "preview") ? "split" : mode
+    }
+
+    var body: some View {
+        content
+            .frame(minWidth: 520, minHeight: 420)
+            .background(TabGroupJoiner(role: .document))
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        goHome()
+                    } label: {
+                        Label("Home", systemImage: "house")
+                    }
+                    .help("Torna alla Home: apri altri file o converti in PDF")
+                }
+                ToolbarItem(placement: .principal) {
+                    Picker("Vista", selection: $mode) {
+                        Label("Lettura", systemImage: "doc.richtext").tag("preview")
+                        Label("Testo e anteprima", systemImage: "rectangle.split.2x1").tag("split")
+                        Label("Solo testo", systemImage: "chevron.left.forwardslash.chevron.right").tag("source")
+                    }
+                    .pickerStyle(.segmented)
+                    .help("Lettura · Testo e anteprima affiancati · Solo testo")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Stile dell'anteprima", selection: $previewTheme) {
+                            Text("GitHub").tag("github")
+                            Text("Classico").tag("classico")
+                            Text("Moderno").tag("moderno")
+                            Text("COLLAB").tag("collab")
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Stile", systemImage: "paintpalette")
+                    }
+                    .help("Cambia lo stile dell'anteprima")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        exportPDF()
+                    } label: {
+                        Label("Esporta PDF", systemImage: "arrow.down.doc")
+                    }
+                    .help(fileURL == nil ? "Salva prima il file (⌘S)" : "Crea il PDF con le impostazioni attuali")
+                    .disabled(fileURL == nil)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch shownMode {
+        case "source":
+            editor
+        case "split":
+            HSplitView {
+                editor
+                    .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+                preview
+                    .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+            }
+        default:
+            preview
+        }
+    }
+
+    private var editor: some View {
+        TextEditor(text: $document.text)
+            .font(.system(size: CGFloat(editorFontSize), design: .monospaced))
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private var preview: some View {
+        MarkdownPreview(text: document.text, fileURL: fileURL, fontSize: previewFontSize,
+                        maxWidth: previewWidth, theme: previewTheme)
+    }
+
+    private func goHome() {
+        if let home = AppModel.shared.homeWindow,
+           home.isVisible || (home.tabGroup?.windows.contains(home) ?? false) {
+            home.tabGroup?.selectedWindow = home
+            home.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "main")
+        }
+    }
+
+    private func exportPDF() {
+        guard let url = fileURL else { return }
+        AppModel.shared.export(text: document.text, source: url)
+    }
+}
+
 // MARK: - Impostazioni
 
 struct SettingsView: View {
@@ -1437,10 +2157,106 @@ struct SettingsView: View {
                 .tabItem { Label("Struttura", systemImage: "list.bullet.indent") }
             ObsidianSettingsView()
                 .tabItem { Label("Obsidian", systemImage: "link") }
+            ViewerSettingsView()
+                .tabItem { Label("Visualizzatore", systemImage: "eye") }
             AdvancedSettingsView()
                 .tabItem { Label("Avanzate", systemImage: "wrench.and.screwdriver") }
+            AboutSettingsView()
+                .tabItem { Label("Informazioni", systemImage: "info.circle") }
         }
-        .frame(width: 600, height: 540)
+        .frame(width: 640, height: 560)
+    }
+}
+
+struct ViewerSettingsView: View {
+    @AppStorage(Keys.viewerMode) private var viewerMode = "preview"
+    @AppStorage(Keys.previewFontSize) private var previewFontSize = 16
+    @AppStorage(Keys.previewWidth) private var previewWidth = 860
+    @AppStorage(Keys.editorFontSize) private var editorFontSize = 14
+    @AppStorage(Keys.previewTheme) private var previewTheme = "github"
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("All'apertura mostra", selection: $viewerMode) {
+                    Text("Solo l'anteprima (lettura)").tag("preview")
+                    Text("Testo e anteprima affiancati").tag("split")
+                    Text("Solo il testo").tag("source")
+                }
+            } header: {
+                Text("Apertura dei file")
+            } footer: {
+                Text("Ogni file .md si apre in una nuova scheda: dalla Home, con ⌘O, con Apri con, trascinandolo sull'icona nel Dock o con un doppio clic (se l'app è quella predefinita). Le modifiche si salvano da sole.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Anteprima") {
+                Picker("Stile", selection: $previewTheme) {
+                    Text("GitHub").tag("github")
+                    Text("Classico").tag("classico")
+                    Text("Moderno").tag("moderno")
+                    Text("COLLAB").tag("collab")
+                }
+                Stepper("Dimensione del testo: \(previewFontSize) px", value: $previewFontSize, in: 12...24)
+                Picker("Larghezza del testo", selection: $previewWidth) {
+                    Text("Stretta").tag(700)
+                    Text("Media").tag(860)
+                    Text("Ampia").tag(1100)
+                    Text("Tutta la finestra").tag(0)
+                }
+            }
+            Section("Editor") {
+                Stepper("Dimensione del testo: \(editorFontSize) pt", value: $editorFontSize, in: 10...24)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct AboutSettingsView: View {
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+
+    private var build: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 112, height: 112)
+            Text("Markdown in PDF")
+                .font(.largeTitle)
+                .fontWeight(.semibold)
+            Text("Versione \(version) (\(build))")
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            Divider()
+                .frame(width: 280)
+                .padding(.vertical, 6)
+            Text("Creata da")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(authorName)
+                .font(.title3)
+                .fontWeight(.medium)
+            if let url = URL(string: repositoryURL) {
+                Link("github.com/micheleDeca/markdown-in-pdf", destination: url)
+                    .padding(.top, 4)
+            }
+            Spacer()
+            Text("Anteprima e conversione con Pandoc e Typst · Tema COLLAB con md2pdf.py")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+            Text("© 2026 \(authorName)")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
     }
 }
 
@@ -1717,10 +2533,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) {
-        Task { @MainActor in
-            AppModel.shared.add(urls)
-        }
+    // I file .md aperti dal Finder vanno al visualizzatore (DocumentGroup).
+    // All'avvio non serve un documento vuoto: si apre la finestra del convertitore.
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -1737,17 +2553,21 @@ struct MarkdownInPDFApp: App {
     }
 
     var body: some Scene {
-        Window("Markdown in PDF", id: "main") {
+        Window("Home", id: "main") {
             ContentView()
         }
         .windowResizability(.contentMinSize)
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("Converti file…") {
+            CommandGroup(after: .newItem) {
+                Button("Converti in PDF…") {
                     Task { @MainActor in AppModel.shared.chooseFiles() }
                 }
-                .keyboardShortcut("o", modifiers: .command)
+                .keyboardShortcut("o", modifiers: [.command, .shift])
             }
+        }
+
+        DocumentGroup(newDocument: MarkdownDocument()) { file in
+            MarkdownDocumentView(document: file.$document, fileURL: file.fileURL)
         }
 
         Settings {
