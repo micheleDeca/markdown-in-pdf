@@ -146,7 +146,24 @@ Without the language name, the code is shown in a single colour.
 
 You can't change the four themes directly, but you can copy one and change the copy. The copy is a **template**. It has its own name and appears in the **Tema** (Theme) and **Stile** (Style) menus, after the built-in themes.
 
-To create one, go to Settings → **Template**, click **Duplica…** (Duplicate…) next to the theme you want to start from, and give it a name. The new template straight away becomes both the theme of the PDFs and the style of the preview. In the viewer, **Stile → Crea o modifica un template…** (Style → Create or edit a template…) opens the same tab.
+To create one, go to Settings → **Template**, click **Duplica…** (Duplicate…) next to the theme you want to start from, and give it a name. The new template straight away becomes both the theme of the PDFs and the style of the preview, and opens in the graphical editor. In the viewer, **Stile → Crea o modifica un template…** (Style → Create or edit a template…) opens the same tab.
+
+#### The graphical editor
+
+The **Editor del template** (Template editor) window changes a template without writing code. On the left are the controls, on the right a sample document that shows every change at once.
+
+| Control | What it changes |
+|---|---|
+| **Caratteri** (Fonts): Testo, Titoli, Codice | The font of the text, of the headings and of the code, chosen among the fonts installed on the Mac. **Come il tema** (As the theme) keeps the starting theme's font. |
+| **Colori** (Colours): Testo, Titoli, Link, Sfondo del codice, Intestazione delle tabelle | Turn a switch on, then pick the colour: text, headings, links, background of code blocks, header row of tables. With the switch off, the colour stays as in the starting theme. |
+| **Prova il PDF** (Try the PDF) | Saves, converts the sample document with the template and opens the PDF, so you can check the PDF as well as the preview. |
+| **Salva** (Save), **Annulla modifiche** (Undo changes) | Write the changes to the template's files, or go back to the last saved version. |
+
+The colours apply to the PDF and to the preview in light mode. In dark mode the preview keeps the theme's colours, so the text stays readable.
+
+To open the editor: Settings → **Template** → **Modifica** (Edit) → **Editor grafico…** (Graphical editor…), or, in the viewer, **Stile** → **Editor grafico di «…»** when the preview uses one of your templates. The menu at the top of the editor switches to another template.
+
+The editor writes its rules at the end of `preview.css` and `pdf.typ` (or `pdf.css`), between two comment lines that say *Editor grafico*. It doesn't touch the rest of the files, so you can mix the two: fonts and colours in the editor, everything else by hand.
 
 A template is a folder with these files, which you edit in any text editor:
 
@@ -262,8 +279,8 @@ Each switch turns one conversion on or off. They are all on by default. See [sec
 
 | Setting | What it does |
 |---|---|
-| **I tuoi template** (Your templates) | Your templates, each with the theme it started from and whether it is in use. **Modifica** (Edit) opens its files, or renames, duplicates, shows in Finder or deletes it. |
-| **Template inclusi** (Built-in templates) | The four built-in themes. **Duplica…** (Duplicate…) creates a template from one of them. |
+| **I tuoi template** (Your templates) | Your templates, each with the theme it started from and whether it is in use. **Modifica** (Edit) opens the graphical editor or its files, or renames, duplicates, shows in Finder or deletes it. |
+| **Template inclusi** (Built-in templates) | The four built-in themes. **Duplica…** (Duplicate…) creates a template from one of them and opens it in the graphical editor. |
 | **Apri la cartella dei template** (Open the templates folder) | Shows the folder of your templates in Finder. |
 | **Aggiorna l'elenco** (Refresh list) | Reads the folder again, for example after you copy in a template from a colleague. |
 

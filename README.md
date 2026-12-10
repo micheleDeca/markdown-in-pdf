@@ -4,7 +4,7 @@ A macOS app to read, edit and convert Markdown files, including Obsidian notes:
 
 - a **viewer**: open `.md` files in tabs and read them already formatted, or edit them with a live preview beside the text, in four styles (GitHub, Classic, Modern, COLLAB);
 - a **PDF converter** with four themes: Classic, GitHub, Modern and COLLAB (the house style of the COLLAB lab, University of Bari);
-- **templates of your own**: copy a theme and change its CSS (preview) and Typst rules (PDF) in any text editor.
+- **templates of your own**: copy a theme, then change fonts and colours in a graphical editor with a live preview, or edit its CSS (preview) and Typst rules (PDF) by hand.
 
 ![The viewer with text and preview side by side](docs/images/viewer-split.png)
 

@@ -310,25 +310,28 @@ final class TemplateStore: ObservableObject {
     // MARK: Azioni
 
     /// Crea un template copiando un tema incluso o un altro template, e lo sceglie per anteprima e PDF.
-    func duplicate(_ sourceID: String) {
+    @discardableResult
+    func duplicate(_ sourceID: String) -> CustomTemplate? {
         let sourceName = theme(withID: sourceID).name
         guard let name = Self.askName(title: "Nuovo template",
                                       message: "Parte come copia di «\(sourceName)»: poi puoi cambiarne colori, caratteri e stili.",
-                                      value: "\(sourceName) (copia)") else { return }
+                                      value: "\(sourceName) (copia)") else { return nil }
         do {
             let created = try create(name: name, from: sourceID)
             reload()
             UserDefaults.standard.set(created.id, forKey: Keys.previewTheme)
             UserDefaults.standard.set(created.id, forKey: Keys.theme)
+            return created
         } catch {
             Self.showError("Impossibile creare il template.", detail: error.localizedDescription)
+            return nil
         }
     }
 
     func rename(_ template: CustomTemplate) {
         guard let name = Self.askName(title: "Rinomina il template", message: "", value: template.name) else { return }
         do {
-            try Self.writeInfo(name: name, basedOn: template.basedOn, font: template.font, in: template.folder)
+            try Self.updateInfo(["name": name], in: template.folder)
             reload()
         } catch {
             Self.showError("Impossibile rinominare il template.", detail: error.localizedDescription)
@@ -382,11 +385,11 @@ final class TemplateStore: ObservableObject {
         let folder = Self.newFolder(for: name)
         if let source = CustomTemplate.load(id: sourceID) {
             try fm.copyItem(at: source.folder, to: folder)
-            try Self.writeInfo(name: name, basedOn: source.basedOn, font: source.font, in: folder)
+            try Self.updateInfo(["name": name], in: folder)
         } else {
             let base = builtInTheme(sourceID)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Self.writeInfo(name: name, basedOn: base.id, font: base.font, in: folder)
+            try Self.updateInfo(["name": name, "basedOn": base.id, "font": base.font], in: folder)
             let preview = Self.previewHeader + PreviewRenderer.previewCSS + "\n" + PreviewRenderer.themeCSS(base.id) + "\n"
             try preview.write(to: folder.appendingPathComponent("preview.css"), atomically: true, encoding: .utf8)
             if base.isCollab {
@@ -414,10 +417,17 @@ final class TemplateStore: ObservableObject {
         return folder
     }
 
-    private static func writeInfo(name: String, basedOn: String, font: String, in folder: URL) throws {
-        let info: [String: String] = ["name": name, "basedOn": basedOn, "font": font]
+    /// Cambia alcune voci di template.json e lascia com'erano le altre (per esempio quelle dell'editor grafico).
+    static func updateInfo(_ changes: [String: String], in folder: URL) throws {
+        let url = folder.appendingPathComponent("template.json")
+        var info: [String: Any] = [:]
+        if let data = try? Data(contentsOf: url),
+           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            info = json
+        }
+        for (key, value) in changes { info[key] = value }
         let data = try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: folder.appendingPathComponent("template.json"))
+        try data.write(to: url)
     }
 
     private static func askName(title: String, message: String, value: String) -> String? {
@@ -435,7 +445,7 @@ final class TemplateStore: ObservableObject {
         return name.isEmpty ? nil : name
     }
 
-    private static func showError(_ message: String, detail: String) {
+    static func showError(_ message: String, detail: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message
@@ -2047,10 +2057,11 @@ enum PreviewRenderer {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
-    static func page(body: String, fontSize: Int, maxWidth: Int, theme: String) -> String {
+    /// `custom`: CSS da usare al posto di quello del tema (l'editor grafico mostra così le modifiche non salvate).
+    static func page(body: String, fontSize: Int, maxWidth: Int, theme: String, css custom: String? = nil) -> String {
         let width = maxWidth > 0 ? "\(maxWidth)px" : "none"
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>:root { --font-size: \(fontSize)px; --max-width: \(width); }\n"
-            + fontFaces + "\n" + css(for: theme)
+            + fontFaces + "\n" + (custom ?? css(for: theme))
             + "</style></head><body><article class=\"markdown-body\">"
             + body
             + "</article></body></html>"
@@ -2161,11 +2172,12 @@ enum PreviewRenderer {
         }
     }
 
-    static func html(for text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String) -> String {
+    static func html(for text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String,
+                     css custom: String? = nil) -> String {
         let options = ConversionOptions.current()
         guard let pandoc = Converter.tool("pandoc", override: options.pandocPath) else {
             return page(body: "<p class=\"error\">Per l'anteprima serve Pandoc. Nel Terminale: <code>brew install pandoc</code></p>",
-                        fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+                        fontSize: fontSize, maxWidth: maxWidth, theme: theme, css: custom)
         }
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("markdown-in-pdf-render-" + UUID().uuidString, isDirectory: true)
@@ -2177,7 +2189,7 @@ enum PreviewRenderer {
         do {
             try prepared.write(to: work.appendingPathComponent("input.md"), atomically: true, encoding: .utf8)
         } catch {
-            return page(body: "<p class=\"error\">Impossibile preparare l'anteprima.</p>", fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+            return page(body: "<p class=\"error\">Impossibile preparare l'anteprima.</p>", fontSize: fontSize, maxWidth: maxWidth, theme: theme, css: custom)
         }
         let args = ["input.md", "-f", "commonmark_x+yaml_metadata_block", "-t", "html5",
                     "--mathml", "--wrap=none", "-o", "output.html"]
@@ -2185,9 +2197,9 @@ enum PreviewRenderer {
         guard code == 0,
               let body = try? String(contentsOf: work.appendingPathComponent("output.html"), encoding: .utf8) else {
             return page(body: "<pre class=\"error\">" + escapeHTML(Converter.trimmed(log)) + "</pre>",
-                        fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+                        fontSize: fontSize, maxWidth: maxWidth, theme: theme, css: custom)
         }
-        return page(body: body, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+        return page(body: body, fontSize: fontSize, maxWidth: maxWidth, theme: theme, css: custom)
     }
 
     /// Stile dell'anteprima, simile a GitHub, chiaro o scuro come il sistema.
@@ -2264,8 +2276,8 @@ final class PreviewCoordinator: NSObject, WKNavigationDelegate {
         .appendingPathComponent("markdown-in-pdf-preview-" + UUID().uuidString, isDirectory: true)
 
     /// `revision` cambia quando si modifica un template: l'anteprima si ricrea.
-    func update(text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String, revision: Int) {
-        let key = "\(fileURL?.path ?? "")|\(fontSize)|\(maxWidth)|\(theme)|\(revision)|\(text)"
+    func update(text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String, revision: Int, css: String? = nil) {
+        let key = "\(fileURL?.path ?? "")|\(fontSize)|\(maxWidth)|\(theme)|\(revision)|\(css ?? "")|\(text)"
         if key == lastKey { return }
         let first = lastKey == nil
         lastKey = key
@@ -2275,16 +2287,17 @@ final class PreviewCoordinator: NSObject, WKNavigationDelegate {
                 try? await Task.sleep(nanoseconds: 300_000_000)   // aspetta che finisci di scrivere
             }
             if Task.isCancelled { return }
-            self?.render(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+            self?.render(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme, css: css)
         }
     }
 
-    private func render(text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String) {
+    private func render(text: String, fileURL: URL?, fontSize: Int, maxWidth: Int, theme: String, css: String?) {
         generation += 1
         let current = generation
         let folder = self.folder
         Task.detached(priority: .userInitiated) { [weak self] in
-            let html = PreviewRenderer.html(for: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth, theme: theme)
+            let html = PreviewRenderer.html(for: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth,
+                                            theme: theme, css: css)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let page = folder.appendingPathComponent("anteprima-\(current).html")
             try? html.write(to: page, atomically: true, encoding: .utf8)
@@ -2334,6 +2347,8 @@ struct MarkdownPreview: NSViewRepresentable {
     let maxWidth: Int
     let theme: String
     let revision: Int
+    /// CSS al posto di quello del tema: lo usa l'editor grafico dei template.
+    var css: String? = nil
 
     func makeCoordinator() -> PreviewCoordinator {
         PreviewCoordinator()
@@ -2344,13 +2359,13 @@ struct MarkdownPreview: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
         context.coordinator.update(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth,
-                                   theme: theme, revision: revision)
+                                   theme: theme, revision: revision, css: css)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.update(text: text, fileURL: fileURL, fontSize: fontSize, maxWidth: maxWidth,
-                                   theme: theme, revision: revision)
+                                   theme: theme, revision: revision, css: css)
     }
 }
 
@@ -2417,6 +2432,12 @@ struct MarkdownDocumentView: View {
                         }
                         .pickerStyle(.inline)
                         Divider()
+                        if let current = CustomTemplate.load(id: previewTheme) {
+                            Button("Editor grafico di «\(current.name)»…") {
+                                TemplateEditorModel.shared.open(current)
+                                openWindow(id: "template-editor")
+                            }
+                        }
                         Button("Crea o modifica un template…") {
                             UserDefaults.standard.set("templates", forKey: Keys.settingsTab)
                             openSettings()
@@ -2492,6 +2513,387 @@ struct MarkdownDocumentView: View {
     private func exportPDF() {
         guard let url = fileURL else { return }
         AppModel.shared.export(text: document.text, source: url)
+    }
+}
+
+// MARK: - Editor grafico dei template
+
+extension NSColor {
+    /// Colore da una stringa come "#143d59"; nil se la stringa non è un colore.
+    static func fromHex(_ hex: String) -> NSColor? {
+        var digits = hex.trimmingCharacters(in: .whitespaces)
+        if digits.hasPrefix("#") { digits.removeFirst() }
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return NSColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255,
+                       green: CGFloat((value >> 8) & 0xff) / 255,
+                       blue: CGFloat(value & 0xff) / 255,
+                       alpha: 1)
+    }
+
+    var hexString: String {
+        guard let c = usingColorSpace(.sRGB) else { return "#000000" }
+        func byte(_ v: CGFloat) -> Int { max(0, min(255, Int((v * 255).rounded()))) }
+        return String(format: "#%02x%02x%02x", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+    }
+}
+
+/// Valori dell'editor grafico. Una stringa vuota vuol dire "come il tema di partenza".
+@MainActor
+final class TemplateEditorModel: ObservableObject {
+    static let shared = TemplateEditorModel()
+
+    @Published private(set) var template: CustomTemplate? = nil
+    @Published var font = ""
+    @Published var headingFont = ""
+    @Published var codeFont = ""
+    @Published var textColor = ""
+    @Published var headingColor = ""
+    @Published var linkColor = ""
+    @Published var codeBackground = ""
+    @Published var tableHeaderBackground = ""
+    @Published private(set) var isTestingPDF = false
+    @Published private(set) var savedValues: [String: String] = [:]
+    /// preview.css senza la parte scritta dall'editor.
+    private var basePreviewCSS = ""
+
+    static let fontFamilies: [String] = NSFontManager.shared.availableFontFamilies
+        .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+
+    static let colorKeys = ["textColor", "headingColor", "linkColor", "codeBackground", "tableHeaderBackground"]
+
+    var values: [String: String] {
+        ["font": font, "headingFont": headingFont, "codeFont": codeFont,
+         "textColor": textColor, "headingColor": headingColor, "linkColor": linkColor,
+         "codeBackground": codeBackground, "tableHeaderBackground": tableHeaderBackground]
+    }
+
+    var hasChanges: Bool { template != nil && values != savedValues }
+
+    /// CSS completo per l'anteprima dell'editor, con le modifiche non ancora salvate.
+    var previewCSS: String {
+        basePreviewCSS + "\n" + Self.cssBlock(values, forPDF: false)
+    }
+
+    func open(_ template: CustomTemplate) {
+        self.template = template
+        var loaded: [String: String] = [:]
+        if let data = try? Data(contentsOf: template.infoURL),
+           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            for key in values.keys { loaded[key] = (json[key] as? String) ?? "" }
+        }
+        // Il carattere uguale a quello del tema di partenza vale "come il tema".
+        if loaded["font"] == builtInTheme(template.basedOn).font { loaded["font"] = "" }
+        for key in Self.colorKeys where NSColor.fromHex(loaded[key] ?? "") == nil { loaded[key] = "" }
+        apply(loaded)
+        savedValues = values
+        let text = (try? String(contentsOf: template.previewCSSURL, encoding: .utf8)) ?? ""
+        basePreviewCSS = Self.replacingBlock(in: text, with: "")
+    }
+
+    func revert() {
+        apply(savedValues)
+    }
+
+    private func apply(_ v: [String: String]) {
+        font = v["font"] ?? ""
+        headingFont = v["headingFont"] ?? ""
+        codeFont = v["codeFont"] ?? ""
+        textColor = v["textColor"] ?? ""
+        headingColor = v["headingColor"] ?? ""
+        linkColor = v["linkColor"] ?? ""
+        codeBackground = v["codeBackground"] ?? ""
+        tableHeaderBackground = v["tableHeaderBackground"] ?? ""
+    }
+
+    @discardableResult
+    func save() -> Bool {
+        guard let template else { return false }
+        let v = values
+        do {
+            var info = v
+            info["font"] = v["font"]?.isEmpty == false ? v["font"] : builtInTheme(template.basedOn).font
+            try TemplateStore.updateInfo(info, in: template.folder)
+            let preview = (try? String(contentsOf: template.previewCSSURL, encoding: .utf8)) ?? ""
+            try Self.replacingBlock(in: preview, with: Self.cssBlock(v, forPDF: false))
+                .write(to: template.previewCSSURL, atomically: true, encoding: .utf8)
+            let pdf = (try? String(contentsOf: template.pdfStyleURL, encoding: .utf8)) ?? ""
+            let pdfBlock = template.isCollab ? Self.cssBlock(v, forPDF: true) : Self.typstBlock(v)
+            try Self.replacingBlock(in: pdf, with: pdfBlock)
+                .write(to: template.pdfStyleURL, atomically: true, encoding: .utf8)
+        } catch {
+            TemplateStore.showError("Impossibile salvare il template.", detail: error.localizedDescription)
+            return false
+        }
+        savedValues = v
+        TemplateStore.shared.reload()
+        if let updated = CustomTemplate.load(folder: template.folder) { self.template = updated }
+        return true
+    }
+
+    /// Salva e converte un documento di prova con questo template, poi apre il PDF.
+    func testPDF() {
+        guard let template, !isTestingPDF else { return }
+        if hasChanges && !save() { return }
+        isTestingPDF = true
+        let text = Self.sampleText
+        let id = template.id
+        Task { @MainActor in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (URL?, String, String) in
+                let fm = FileManager.default
+                let folder = fm.temporaryDirectory.appendingPathComponent("markdown-in-pdf-prova-" + UUID().uuidString, isDirectory: true)
+                try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                let input = folder.appendingPathComponent("Prova del template.md")
+                try? text.write(to: input, atomically: true, encoding: .utf8)
+                var options = ConversionOptions.current()
+                options.theme = id
+                switch Converter.convert(input, to: folder.appendingPathComponent("Prova del template.pdf"), options: options) {
+                case .success(let result): return (result.output, "", result.log)
+                case .failure(let error): return (nil, error.message, error.log)
+                }
+            }.value
+            self.isTestingPDF = false
+            if let pdf = outcome.0 {
+                NSWorkspace.shared.open(pdf)
+            } else {
+                TemplateStore.showError(outcome.1, detail: outcome.2)
+            }
+        }
+    }
+
+    // MARK: Testo generato
+
+    static let blockStartTag = "Editor grafico: inizio"
+    static let blockEndTag = "Editor grafico: fine"
+
+    /// Toglie la parte scritta dall'editor (se c'è) e mette in fondo quella nuova.
+    static func replacingBlock(in text: String, with block: String) -> String {
+        var base = text
+        if let start = base.range(of: blockStartTag),
+           let end = base.range(of: blockEndTag, range: start.upperBound..<base.endIndex) {
+            let lineStart = base[..<start.lowerBound].lastIndex(of: "\n").map { base.index(after: $0) } ?? base.startIndex
+            let lineEnd = base[end.upperBound...].firstIndex(of: "\n").map { base.index(after: $0) } ?? base.endIndex
+            base.removeSubrange(lineStart..<lineEnd)
+        }
+        while base.hasSuffix("\n\n") { base.removeLast() }
+        if block.isEmpty { return base }
+        if !base.isEmpty && !base.hasSuffix("\n") { base += "\n" }
+        return base + "\n" + block + "\n"
+    }
+
+    private static func cssFont(_ name: String, fallback: String) -> String {
+        let escaped = name.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "")
+        return "\"\(escaped)\", \(fallback)"
+    }
+
+    private static func color(_ v: [String: String], _ key: String) -> String? {
+        guard let value = v[key], let parsed = NSColor.fromHex(value) else { return nil }
+        return parsed.hexString
+    }
+
+    /// CSS dell'editor. Per l'anteprima i colori valgono solo con l'aspetto chiaro;
+    /// per il PDF di un template COLLAB valgono sempre e hanno la precedenza sul foglio di stile del lab.
+    static func cssBlock(_ v: [String: String], forPDF: Bool) -> String {
+        let important = forPDF ? " !important" : ""
+        let headings = forPDF ? "main h1, main h2, main h3, main h4, main h5, main h6, .cover h1" : "h1, h2, h3, h4, h5, h6"
+        let tableHeader = forPDF ? "thead th, th" : "th"
+        var fonts: [String] = []
+        if let f = v["font"], !f.isEmpty { fonts.append("body { font-family: \(cssFont(f, fallback: "sans-serif"))\(important); }") }
+        if let f = v["headingFont"], !f.isEmpty { fonts.append("\(headings) { font-family: \(cssFont(f, fallback: "sans-serif"))\(important); }") }
+        if let f = v["codeFont"], !f.isEmpty { fonts.append("code, pre, kbd { font-family: \(cssFont(f, fallback: "monospace"))\(important); }") }
+        var colors: [String] = []
+        if let c = color(v, "textColor") { colors.append("body { color: \(c)\(important); }") }
+        if let c = color(v, "headingColor") { colors.append("\(headings) { color: \(c)\(important); }") }
+        if let c = color(v, "linkColor") { colors.append("a { color: \(c)\(important); }") }
+        if let c = color(v, "codeBackground") { colors.append("pre, code { background: \(c)\(important); }") }
+        if let c = color(v, "tableHeaderBackground") { colors.append("\(tableHeader) { background: \(c)\(important); }") }
+        if fonts.isEmpty && colors.isEmpty { return "" }
+        var lines = ["/* ===== \(blockStartTag) (questa parte la riscrive l'editor grafico) ===== */"]
+        lines += fonts
+        if !colors.isEmpty {
+            if forPDF {
+                lines += colors
+            } else {
+                lines.append("@media (prefers-color-scheme: light) {")
+                lines += colors.map { "  " + $0 }
+                lines.append("}")
+            }
+        }
+        lines.append("/* ===== \(blockEndTag) ===== */")
+        return lines.joined(separator: "\n")
+    }
+
+    /// Regole Typst dell'editor (il carattere del testo va invece in template.json).
+    static func typstBlock(_ v: [String: String]) -> String {
+        var rules: [String] = []
+        if let f = v["headingFont"], !f.isEmpty { rules.append("#show heading: set text(font: \(Converter.typstString(f)))") }
+        if let f = v["codeFont"], !f.isEmpty { rules.append("#show raw: set text(font: \(Converter.typstString(f)))") }
+        if let c = color(v, "textColor") { rules.append("#set text(fill: rgb(\"\(c)\"))") }
+        if let c = color(v, "headingColor") { rules.append("#show heading: set text(fill: rgb(\"\(c)\"))") }
+        if let c = color(v, "linkColor") { rules.append("#show link: set text(fill: rgb(\"\(c)\"))") }
+        if let c = color(v, "codeBackground") { rules.append("#show raw.where(block: true): set block(fill: rgb(\"\(c)\"))") }
+        if let c = color(v, "tableHeaderBackground") { rules.append("#set table(fill: (x, y) => if y == 0 { rgb(\"\(c)\") })") }
+        if rules.isEmpty { return "" }
+        return (["// ===== \(blockStartTag) (questa parte la riscrive l'editor grafico) ====="]
+                + rules + ["// ===== \(blockEndTag) ====="]).joined(separator: "\n")
+    }
+
+    static let sampleText = """
+    # Titolo del documento
+
+    Un paragrafo di testo normale, con parole in **grassetto**, in *corsivo*, un `codice nel testo` \
+    e un [link a una pagina](https://github.com/micheleDeca/markdown-in-pdf).
+
+    ## Sezione
+
+    > Una citazione: serve a vedere il colore della barra e dello sfondo.
+
+    1. Primo punto di un elenco numerato
+    2. Secondo punto, con un elenco dentro:
+       - prima voce
+       - seconda voce
+
+    ### Codice
+
+    ```python
+    def saluta(nome):
+        # Un commento
+        return f"Ciao, {nome}!"
+    ```
+
+    ### Tabella
+
+    | Colonna | Valore |
+    |---|---|
+    | Prima riga | 1 |
+    | Seconda riga | 2 |
+    """
+}
+
+struct TemplateEditorView: View {
+    @ObservedObject private var model = TemplateEditorModel.shared
+    @ObservedObject private var store = TemplateStore.shared
+
+    var body: some View {
+        if let template = model.template {
+            HSplitView {
+                controls(template)
+                    .frame(minWidth: 330, idealWidth: 370, maxWidth: 440, maxHeight: .infinity)
+                MarkdownPreview(text: TemplateEditorModel.sampleText, fileURL: nil, fontSize: 15, maxWidth: 0,
+                                theme: template.id, revision: store.revision, css: model.previewCSS)
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(minWidth: 820, minHeight: 560)
+            .navigationTitle("Editor del template: \(template.name)")
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "paintbrush")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.secondary)
+                Text("Nessun template aperto")
+                    .font(.headline)
+                Text("Apri l'editor da Impostazioni → Template → Modifica → Editor grafico.")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(minWidth: 520, minHeight: 320)
+        }
+    }
+
+    private func controls(_ template: CustomTemplate) -> some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    Picker("Template", selection: Binding(
+                        get: { template.id },
+                        set: { id in
+                            if let other = store.templates.first(where: { $0.id == id }) { model.open(other) }
+                        })) {
+                        ForEach(store.templates) { item in
+                            Text(item.name).tag(item.id)
+                        }
+                    }
+                } footer: {
+                    Text("Basato su \(template.baseName). Quello che non cambi qui resta come nel tema di partenza.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Section("Caratteri") {
+                    fontPicker("Testo", selection: $model.font)
+                    fontPicker("Titoli", selection: $model.headingFont)
+                    fontPicker("Codice", selection: $model.codeFont)
+                }
+                Section {
+                    colorRow("Testo", value: $model.textColor, start: "#1f2328")
+                    colorRow("Titoli", value: $model.headingColor, start: "#143d59")
+                    colorRow("Link", value: $model.linkColor, start: "#0969da")
+                    colorRow("Sfondo del codice", value: $model.codeBackground, start: "#f6f8fa")
+                    colorRow("Intestazione delle tabelle", value: $model.tableHeaderBackground, start: "#eef1f6")
+                } header: {
+                    Text("Colori")
+                } footer: {
+                    Text("Valgono nel PDF e nell'anteprima con l'aspetto chiaro; con l'aspetto scuro l'anteprima tiene i colori del tema.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Section {
+                    Menu("Modifica i file a mano") {
+                        Button("Stile dell'anteprima (preview.css)") { store.edit(template.previewCSSURL) }
+                        Button("Stile del PDF (\(template.pdfStyleURL.lastPathComponent))") { store.edit(template.pdfStyleURL) }
+                        Divider()
+                        Button("Mostra nel Finder") { store.reveal(template) }
+                    }
+                } footer: {
+                    Text("L'editor scrive le sue regole in fondo ai file, tra due righe di commento \"Editor grafico\": il resto dei file non lo tocca.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                Button {
+                    model.testPDF()
+                } label: {
+                    Label(model.isTestingPDF ? "Creo il PDF…" : "Prova il PDF", systemImage: "doc.richtext")
+                }
+                .disabled(model.isTestingPDF)
+                .help("Salva e crea un PDF di prova con questo template")
+                Spacer()
+                Button("Annulla modifiche") { model.revert() }
+                    .disabled(!model.hasChanges)
+                Button("Salva") { model.save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.hasChanges)
+            }
+            .padding(12)
+        }
+    }
+
+    private func fontPicker(_ title: String, selection: Binding<String>) -> some View {
+        Picker(title, selection: selection) {
+            Text("Come il tema").tag("")
+            Divider()
+            if !selection.wrappedValue.isEmpty && !TemplateEditorModel.fontFamilies.contains(selection.wrappedValue) {
+                Text(selection.wrappedValue).tag(selection.wrappedValue)
+            }
+            ForEach(TemplateEditorModel.fontFamilies, id: \.self) { family in
+                Text(family).tag(family)
+            }
+        }
+    }
+
+    private func colorRow(_ title: String, value: Binding<String>, start: String) -> some View {
+        HStack {
+            Toggle(title, isOn: Binding(
+                get: { !value.wrappedValue.isEmpty },
+                set: { value.wrappedValue = $0 ? start : "" }))
+            Spacer()
+            ColorPicker(title, selection: Binding(
+                get: { Color(nsColor: NSColor.fromHex(value.wrappedValue) ?? NSColor.fromHex(start) ?? .black) },
+                set: { value.wrappedValue = NSColor($0).hexString }),
+                supportsOpacity: false)
+                .labelsHidden()
+                .disabled(value.wrappedValue.isEmpty)
+        }
     }
 }
 
@@ -2578,6 +2980,12 @@ struct TemplatesSettingsView: View {
     @ObservedObject private var store = TemplateStore.shared
     @AppStorage(Keys.theme) private var themeID = "classico"
     @AppStorage(Keys.previewTheme) private var previewTheme = "github"
+    @Environment(\.openWindow) private var openWindow
+
+    private func openEditor(_ template: CustomTemplate) {
+        TemplateEditorModel.shared.open(template)
+        openWindow(id: "template-editor")
+    }
 
     var body: some View {
         Form {
@@ -2596,13 +3004,17 @@ struct TemplatesSettingsView: View {
                         }
                         Spacer()
                         Menu("Modifica") {
+                            Button("Editor grafico…") { openEditor(template) }
+                            Divider()
                             Button("Stile dell'anteprima (preview.css)") { store.edit(template.previewCSSURL) }
                             Button("Stile del PDF (\(template.pdfStyleURL.lastPathComponent))") { store.edit(template.pdfStyleURL) }
                             Button("Nome e carattere (template.json)") { store.edit(template.infoURL) }
                             Divider()
                             Button("Mostra nel Finder") { store.reveal(template) }
                             Button("Rinomina…") { store.rename(template) }
-                            Button("Duplica…") { store.duplicate(template.id) }
+                            Button("Duplica…") {
+                                if let copy = store.duplicate(template.id) { openEditor(copy) }
+                            }
                             Divider()
                             Button("Elimina…", role: .destructive) { store.delete(template) }
                         }
@@ -2612,7 +3024,7 @@ struct TemplatesSettingsView: View {
             } header: {
                 Text("I tuoi template")
             } footer: {
-                Text("Ogni template ha uno stile per l'anteprima e uno per il PDF. Modifica i file nel tuo editor e salva: tornando nell'app l'anteprima si aggiorna, e il PDF usa sempre l'ultima versione salvata.")
+                Text("Ogni template ha uno stile per l'anteprima e uno per il PDF. Caratteri e colori si cambiano con l'editor grafico; per tutto il resto modifica i file nel tuo editor e salva: tornando nell'app l'anteprima si aggiorna, e il PDF usa sempre l'ultima versione salvata.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -2621,13 +3033,15 @@ struct TemplatesSettingsView: View {
                     HStack {
                         Text(item.name)
                         Spacer()
-                        Button("Duplica…") { store.duplicate(item.id) }
+                        Button("Duplica…") {
+                            if let copy = store.duplicate(item.id) { openEditor(copy) }
+                        }
                     }
                 }
             } header: {
                 Text("Template inclusi")
             } footer: {
-                Text("Quelli inclusi non si modificano: duplicane uno e cambia la copia. La copia diventa subito il tema dei PDF e lo stile dell'anteprima.")
+                Text("Quelli inclusi non si modificano: duplicane uno e cambia la copia. La copia si apre nell'editor grafico e diventa subito il tema dei PDF e lo stile dell'anteprima.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -3014,6 +3428,11 @@ struct MarkdownInPDFApp: App {
         DocumentGroup(newDocument: MarkdownDocument()) { file in
             MarkdownDocumentView(document: file.$document, fileURL: file.fileURL)
         }
+
+        Window("Editor del template", id: "template-editor") {
+            TemplateEditorView()
+        }
+        .defaultSize(width: 1100, height: 720)
 
         Settings {
             SettingsView()
